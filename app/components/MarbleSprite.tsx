@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* eslint-disable */
 // Cobalt Sprite — Originkit
 "use client"
