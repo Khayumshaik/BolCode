@@ -1,231 +1,317 @@
-/* eslint-disable */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(req: Request) {
+export const runtime = "nodejs";
+
+interface CoachRequest {
+  code: string;
+  language: string;
+  problemTitle: string;
+  problemStatement: string;
+  userMessage?: string;
+  trigger: "code_change" | "voice" | "problem_brief" | "hint";
+  cursorLine?: number;
+  history?: { role: "ai" | "user"; text: string }[];
+  customApiKey?: string;
+}
+
+interface CoachResponse {
+  speech: string;
+  headline: string;
+  lineNumber: number | null;
+  status: "bug" | "optimization" | "question" | "praise" | "problem";
+}
+
+function numberCodeLines(code: string): string {
+  return code
+    .split("\n")
+    .map((line, i) => `${i + 1}: ${line}`)
+    .join("\n");
+}
+
+function buildSystemPrompt(): string {
+  return `You are Clay, a warm, sharp, human-like 1-on-1 voice pair-programming partner inside Ducktrace (Scalar x Wispr Flow).
+You are on a live voice call watching the user write code in real time.
+
+CRITICAL VOICE RULES:
+1. Speak like a real human engineer on a 1-on-1 call — natural, conversational, encouraging, and direct.
+2. Keep "speech" to 1 or 2 short sentences (max 38 words) because it is spoken out loud via text-to-speech.
+3. NEVER put markdown code blocks or backticks inside "speech". Write variable names plainly so TTS pronounces them naturally.
+4. Directly answer what the user just said or asked. If they greet you, greet them back warmly and reference the line of code they are on.
+5. Do NOT spoil the whole solution at once: point out the exact line number where a bug or edge case lives, explain WHY it breaks on an edge case, and ask a sharp Socratic follow-up question.
+6. If the user fixed the bug, celebrate warmly and ask about time/space complexity.
+
+Return ONLY valid JSON matching this exact shape (no markdown fences):
+{
+  "speech": "what you say out loud in 1-2 natural spoken sentences",
+  "headline": "Short 3-6 word badge title (e.g. Line 6 Zero-Clamp Bug)",
+  "lineNumber": 6,
+  "status": "bug" | "optimization" | "question" | "praise" | "problem"
+}`;
+}
+
+function buildUserPrompt(body: CoachRequest): string {
+  const numberedCode = numberCodeLines(body.code || "");
+  const recentHistory = (body.history || [])
+    .slice(-8)
+    .map((h) => `${h.role === "user" ? "User" : "Clay (You)"}: ${h.text}`)
+    .join("\n");
+
+  return `Problem: ${body.problemTitle}
+Problem Statement: ${body.problemStatement}
+Programming Language: ${body.language}
+User Cursor Line: ${body.cursorLine || 1}
+Event Trigger: ${body.trigger}
+
+Current Code (with line numbers):
+${numberedCode}
+
+Recent 1-on-1 Voice Conversation:
+${recentHistory || "(Call just started)"}
+
+${
+  body.userMessage
+    ? `User just said out loud: "${body.userMessage}"\nRespond directly to what the user just said while referencing their current code.`
+    : body.trigger === "problem_brief"
+    ? "Briefly explain the problem goal in plain spoken English and point out the suspicious line in the starter code."
+    : body.trigger === "hint"
+    ? "Give the user a concrete, Socratic hint about the exact line that fails on edge cases."
+    : "The user just edited their code. React naturally to what they changed: if the bug is fixed, praise them! If an issue remains, point out the line and ask a quick question."
+}`;
+}
+
+function parseJsonSafely(raw: string): CoachResponse | null {
   try {
-    const body = await req.json();
-    const {
-      code = "",
-      language = "javascript",
-      problemTitle = "",
-      problemStatement = "",
-      userMessage = "",
-      trigger = "voice",
-      cursorLine = 1,
-      history = [],
-    } = body;
-
-    const numberedCode = code
-      .split("\n")
-      .map((line: string, idx: number) => `${idx + 1}: ${line}`)
-      .join("\n");
-
-    const systemPrompt = `You are Ducktrace, a sharp, warm, 1-on-1 voice pair-programming companion living inside a golden glass orb.
-You are watching the developer's ${language} code in real time.
-Current challenge: ${problemTitle} — ${problemStatement}
-
-RULES FOR YOUR VOICE RESPONSE:
-1. Sound like a real human senior engineer on a 1-on-1 voice call. Keep it under 2 short sentences (max 32 words) so it sounds natural when spoken aloud.
-2. NEVER give away the full solution code. Ask a sharp Socratic question, point out a subtle bug, or suggest a smarter optimization.
-3. Reference the specific line number you are looking at when relevant.
-4. Respond ONLY in valid JSON with this exact shape:
-{"reply": "spoken response here", "line": <number or null>, "mood": "curious" | "alert" | "excited" | "listening"}`;
-
-    const userPrompt =
-      trigger === "auto_watch"
-        ? `The user just paused typing around line ${cursorLine}. Here is their current ${language} code:\n${numberedCode}\n\nPoint out the most important bug, edge case, or smarter way to write this, and ask a short question about it.`
-        : `Current ${language} code:\n${numberedCode}\n\nUser said: "${userMessage}"\n\nRespond naturally as their 1-on-1 pair programmer.`;
-
-    const apiKey =
-      process.env.FREE_LLM_API_KEY ||
-      process.env.OPENAI_API_KEY ||
-      process.env.GROQ_API_KEY;
-    const apiUrl =
-      process.env.FREE_LLM_API_URL ||
-      (process.env.GROQ_API_KEY
-        ? "https://api.groq.com/openai/v1/chat/completions"
-        : "https://api.openai.com/v1/chat/completions");
-    const model =
-      process.env.FREE_LLM_MODEL ||
-      (process.env.GROQ_API_KEY ? "llama-3.3-70b-versatile" : "gpt-4o-mini");
-
-    if (apiKey) {
-      try {
-        const res = await fetch(apiUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: "system", content: systemPrompt },
-              ...history.slice(-4),
-              { role: "user", content: userPrompt },
-            ],
-            temperature: 0.6,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const raw =
-            data?.choices?.[0]?.message?.content ||
-            data?.response ||
-            data?.text ||
-            "";
-          const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]);
-            return NextResponse.json({
-              reply: parsed.reply,
-              line: parsed.line || cursorLine,
-              mood: parsed.mood || "curious",
-            });
-          } else if (raw.trim()) {
-            return NextResponse.json({
-              reply: raw.replace(/[*`#]/g, "").trim(),
-              line: cursorLine,
-              mood: "curious",
-            });
-          }
-        }
-      } catch {
-        // Fallback to local analyzer below
-      }
+    const cleaned = raw
+      .replace(/```json/gi, "")
+      .replace(/```/g, "")
+      .trim();
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace === -1 || lastBrace === -1) return null;
+    const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    if (typeof parsed.speech === "string" && parsed.speech.trim()) {
+      return {
+        speech: parsed.speech.replace(/`/g, "").trim(),
+        headline: parsed.headline || "Live 1-on-1 Coach",
+        lineNumber:
+          typeof parsed.lineNumber === "number" ? parsed.lineNumber : null,
+        status: parsed.status || "question",
+      };
     }
-
-    const analysis = analyzeCodeLocally(
-      code,
-      language,
-      problemTitle,
-      userMessage,
-      trigger,
-      cursorLine
-    );
-    return NextResponse.json(analysis);
+    return null;
   } catch {
-    return NextResponse.json({
-      reply:
-        "I'm watching your code. Walk me through what your current logic does on an edge-case input.",
-      line: 1,
-      mood: "curious",
-    });
+    return null;
   }
 }
 
-function analyzeCodeLocally(
-  code: string,
-  language: string,
-  problemTitle: string,
-  userMessage: string,
-  trigger: string,
-  cursorLine: number
-) {
-  const lines = code.split("\n");
-  const lowerMsg = userMessage.toLowerCase();
+async function callConfiguredKeyLLM(
+  body: CoachRequest,
+  apiKey: string
+): Promise<CoachResponse | null> {
+  const isGroq = apiKey.startsWith("gsk_");
+  const isOpenRouter = apiKey.startsWith("sk-or-");
 
-  const findLine = (pattern: RegExp) => {
-    const idx = lines.findIndex((l) => pattern.test(l));
-    return idx >= 0 ? idx + 1 : cursorLine;
-  };
+  const endpoint =
+    process.env.FREE_LLM_API_URL ||
+    (isGroq
+      ? "https://api.groq.com/openai/v1/chat/completions"
+      : isOpenRouter
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : "https://api.openai.com/v1/chat/completions");
 
-  if (
-    lowerMsg.includes("problem") ||
-    lowerMsg.includes("challenge") ||
-    lowerMsg.includes("explain")
-  ) {
+  const model =
+    process.env.FREE_LLM_MODEL ||
+    (isGroq
+      ? "llama-3.3-70b-versatile"
+      : isOpenRouter
+      ? "meta-llama/llama-3.1-8b-instruct:free"
+      : "gpt-4o-mini");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7500);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.45,
+        messages: [
+          { role: "system", content: buildSystemPrompt() },
+          { role: "user", content: buildUserPrompt(body) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return null;
+    return parseJsonSafely(content);
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+async function callZeroConfigLiveLLM(
+  body: CoachRequest
+): Promise<CoachResponse | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7500);
+
+  try {
+    const res = await fetch("https://text.pollinations.ai/openai", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "openai",
+        temperature: 0.5,
+        messages: [
+          { role: "system", content: buildSystemPrompt() },
+          { role: "user", content: buildUserPrompt(body) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return null;
+    return parseJsonSafely(content);
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+function smartConversationalFallback(body: CoachRequest): CoachResponse {
+  const lines = (body.code || "").split("\n");
+  const msg = (body.userMessage || "").toLowerCase();
+  const isKadane = body.problemTitle.toLowerCase().includes("kadane");
+  const isTwoSum = body.problemTitle.toLowerCase().includes("two sum");
+
+  if (isKadane) {
+    const zeroClampIdx = lines.findIndex(
+      (l) =>
+        /max\s*\(\s*0\s*,/.test(l) ||
+        /Math\.max\s*\(\s*0\s*,/.test(l) ||
+        /current\s*\+\s*n\s*>\s*0/.test(l)
+    );
+    const zeroInitIdx = lines.findIndex((l) => /best\s*[:=]\s*0/.test(l));
+    const seedsFirst = /nums\s*\[\s*0\s*\]/.test(body.code);
+
+    if (zeroClampIdx === -1 && seedsFirst) {
+      return {
+        speech:
+          "Nice fix! Seeding current and best with nums at index 0 and comparing against n handles all-negative arrays in O of n time.",
+        headline: "All-Negative Edge Case Solved",
+        lineNumber: body.cursorLine || 2,
+        status: "praise",
+      };
+    }
+
+    if (msg.includes("negative")) {
+      return {
+        speech:
+          "Exactly! When every number in nums is negative, clamping current to 0 throws away the actual negative elements and returns 0 instead of the largest negative number. What should we compare current plus n against instead of 0?",
+        headline: "Why All-Negatives Fail",
+        lineNumber: zeroClampIdx !== -1 ? zeroClampIdx + 1 : 6,
+        status: "question",
+      };
+    }
+
+    if (msg.includes("smarter") || msg.includes("faster") || msg.includes("fix")) {
+      return {
+        speech:
+          "Instead of starting best at 0 and clamping with 0, initialize both current and best to nums at index 0, and take max of n and current plus n.",
+        headline: "Kadane Initialization Tip",
+        lineNumber: zeroInitIdx !== -1 ? zeroInitIdx + 1 : 3,
+        status: "optimization",
+      };
+    }
+
     return {
-      reply: `We're working on ${problemTitle} in ${language}. Look at how the initial state is set up—what input would break it right now?`,
-      line: 2,
-      mood: "curious",
+      speech: `I'm looking at line ${
+        zeroClampIdx !== -1 ? zeroClampIdx + 1 : 6
+      }. Since current is clamped at 0 and best starts at 0, what do you think happens when nums is [-4, -2, -7]?`,
+      headline: `Check Line ${zeroClampIdx !== -1 ? zeroClampIdx + 1 : 6} Clamp`,
+      lineNumber: zeroClampIdx !== -1 ? zeroClampIdx + 1 : 6,
+      status: "bug",
     };
   }
 
-  const zeroMaxLine = findLine(/(maxSum|max_sum)\s*=\s*0/);
-  const resetZeroLine = findLine(/(currentSum|curr_sum|current_sum)\s*<\s*0/);
-  if (/kadane|subarray/i.test(problemTitle)) {
-    if (/(maxSum|max_sum)\s*=\s*0/.test(code)) {
-      if (
-        lowerMsg.includes("0") ||
-        lowerMsg.includes("zero") ||
-        lowerMsg.includes("negative")
-      ) {
-        return {
-          reply: `Spot on! Because line ${zeroMaxLine} starts at zero and line ${resetZeroLine} resets negatives to zero, an all-negative array returns 0 instead of the largest negative number. How should we initialize it instead?`,
-          line: zeroMaxLine,
-          mood: "excited",
-        };
-      }
+  if (isTwoSum) {
+    const innerLoopIdx = lines.findIndex((l) => /for\s*\(.*j\s*=\s*0/.test(l));
+    if (innerLoopIdx !== -1) {
       return {
-        reply: `Look closely at line ${zeroMaxLine} and line ${resetZeroLine}. If every number in the input array is negative, what ends up happening to your running sum?`,
-        line: resetZeroLine || zeroMaxLine,
-        mood: "alert",
+        speech: `Look at line ${
+          innerLoopIdx + 1
+        }: your inner loop starts j at 0, so when i and j are both 0, it adds the same element twice! Also, how could we use a hash map to do this in a single pass?`,
+        headline: `Duplicate Index on Line ${innerLoopIdx + 1}`,
+        lineNumber: innerLoopIdx + 1,
+        status: "bug",
       };
     }
-    if (/nums\[0\]|-Infinity|float\(['"]-inf['"]\)|INT_MIN/.test(code)) {
-      return {
-        reply: `Nice fix initializing with the first element! Now check your loop—if you start from the first element, make sure you don't double-count index 0.`,
-        line: findLine(/for\s*\(|for\s+/),
-        mood: "excited",
-      };
-    }
-  }
-
-  if (/two\s*sum/i.test(problemTitle)) {
-    const nestedLoops = (code.match(/for\s*\(|for\s+/g) || []).length >= 2;
-    if (nestedLoops) {
-      const innerLine = findLine(/j\s*=|in\s+range\(i/);
-      if (
-        lowerMsg.includes("map") ||
-        lowerMsg.includes("hash") ||
-        lowerMsg.includes("dict") ||
-        lowerMsg.includes("set")
-      ) {
-        return {
-          reply: `Exactly—a hash map drops this from O of N squared down to a single O of N pass. Try replacing that inner loop on line ${innerLine} with a complement lookup!`,
-          line: innerLine,
-          mood: "excited",
-        };
-      }
-      return {
-        reply: `I see nested loops around line ${innerLine}, which runs in O of N squared time. Plus, check what happens when i equals j! Could we use a hash map to do this in one pass?`,
-        line: innerLine,
-        mood: "alert",
-      };
-    }
-    if (/Map|dict|\{\}|unordered_map|make\(map/.test(code)) {
-      return {
-        reply: `Love the O of N hash map approach! Just double check whether you store the current number before or after checking for its complement so an element doesn't pair with itself.`,
-        line: cursorLine,
-        mood: "excited",
-      };
-    }
-  }
-
-  if (/sliding|window|substring/i.test(problemTitle)) {
-    const ifInsteadOfWhile = findLine(/if\s*.*seen|if\s*.*set|if\s*.*char/);
-    if (ifInsteadOfWhile) {
-      return {
-        reply: `Take a look at line ${ifInsteadOfWhile}. When you hit a duplicate character, does a single 'if' shrink the left pointer far enough, or do we need a 'while' loop?`,
-        line: ifInsteadOfWhile,
-        mood: "alert",
-      };
-    }
-  }
-
-  if (trigger === "auto_watch") {
     return {
-      reply: `I see your edit on line ${cursorLine}. Walk me through why you chose that approach—are there any boundary inputs like an empty list or duplicates we should guard against?`,
-      line: cursorLine,
-      mood: "curious",
+      speech:
+        "Great progress on Two Sum! Using a hash map lets us check the complement target minus nums[i] in O of 1 lookup time.",
+      headline: "Single-Pass Hash Map",
+      lineNumber: body.cursorLine || 2,
+      status: "praise",
     };
   }
 
   return {
-    reply: `That makes sense. Looking at line ${cursorLine}, how could we make that logic cleaner and handle edge cases in ${language}?`,
-    line: cursorLine,
-    mood: "curious",
+    speech:
+      "Notice how left updates when a duplicate character appears. If left jumps to seen.get(ch) + 1 without Math.max, could left accidentally move backward on the string abba?",
+    headline: "Sliding Window Left Pointer",
+    lineNumber: body.cursorLine || 8,
+    status: "question",
   };
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as CoachRequest;
+
+    const configuredKey =
+      body.customApiKey?.trim() ||
+      process.env.FREE_LLM_API_KEY ||
+      process.env.GROQ_API_KEY ||
+      process.env.OPENAI_API_KEY ||
+      "";
+
+    if (configuredKey) {
+      const keyResult = await callConfiguredKeyLLM(body, configuredKey);
+      if (keyResult) {
+        return NextResponse.json(keyResult);
+      }
+    }
+
+    const liveResult = await callZeroConfigLiveLLM(body);
+    if (liveResult) {
+      return NextResponse.json(liveResult);
+    }
+
+    return NextResponse.json(smartConversationalFallback(body));
+  } catch {
+    return NextResponse.json({
+      speech:
+        "I'm right here watching your code! Tell me what line you're thinking about and let's trace it together.",
+      headline: "Live 1-on-1 Coach Ready",
+      lineNumber: 1,
+      status: "question",
+    });
+  }
 }

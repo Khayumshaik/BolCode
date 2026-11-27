@@ -5,6 +5,11 @@ import MarbleSprite from "./components/MarbleSprite";
 
 type LanguageId = "javascript" | "typescript" | "python" | "cpp" | "go";
 
+const FREE_LLM_BASE_URL = "http://127.0.0.1:31415/v1/chat/completions";
+const FREE_LLM_API_KEY =
+  "freellmapi-52763ce4dd27b652fb063e8c524dcd65924337bacb42df66";
+const FREE_LLM_MODEL = "auto:fast";
+
 interface Problem {
   id: string;
   title: string;
@@ -48,11 +53,11 @@ const PROBLEMS: Problem[] = [
       "Given an integer array nums, find the contiguous non-empty subarray with the largest sum and return its sum.",
     example: "Input: nums = [-4, -2, -7]  →  Expected Output: -2",
     buggyLine: {
-      javascript: 3,
-      typescript: 3,
-      python: 3,
-      cpp: 4,
-      go: 3,
+      javascript: 6,
+      typescript: 6,
+      python: 6,
+      cpp: 9,
+      go: 5,
     },
     starterCode: {
       javascript: `function maxSubArray(nums) {
@@ -151,13 +156,13 @@ int maxSubArray(const vector<int>& nums) {
     title: "Two Sum Indices (O(n) Hash Map)",
     difficulty: "Easy",
     statement:
-      "Given an array of integers nums and an integer target, return indices of the two distinct elements that add up to target. Can you optimize this beyond O(n²) or fix the duplicate-index bug?",
+      "Given an array of integers nums and an integer target, return indices of the two distinct elements that add up to target.",
     example: "Input: nums = [3, 2, 4], target = 6  →  Expected Output: [1, 2]",
     buggyLine: {
       javascript: 3,
       typescript: 3,
       python: 3,
-      cpp: 4,
+      cpp: 6,
       go: 3,
     },
     starterCode: {
@@ -225,12 +230,19 @@ vector<int> twoSum(const vector<int>& nums, int target) {
     buggySteps: [
       { step: "i = 0", detail: "nums[0] = 3" },
       { step: "j = 0", detail: "nums[0] + nums[0] == 6", bad: true },
-      { step: "return", detail: "returns [0, 0] (invalid same index)", bad: true },
+      {
+        step: "return",
+        detail: "returns [0, 0] (invalid same index)",
+        bad: true,
+      },
     ],
     fixedSteps: [
       { step: "i = 0 (3)", detail: "need 3 → store {3: 0}" },
       { step: "i = 1 (2)", detail: "need 4 → store {3: 0, 2: 1}" },
-      { step: "i = 2 (4)", detail: "need 2 → found in map at idx 1 → [1, 2] ✓" },
+      {
+        step: "i = 2 (4)",
+        detail: "need 2 → found in map at idx 1 → [1, 2] ✓",
+      },
     ],
   },
   {
@@ -241,11 +253,11 @@ vector<int> twoSum(const vector<int>& nums, int target) {
       "Given a string s, find the length of the longest contiguous substring without duplicate characters.",
     example: 'Input: s = "abba"  →  Expected Output: 2',
     buggyLine: {
-      javascript: 8,
-      typescript: 8,
+      javascript: 9,
+      typescript: 9,
       python: 7,
-      cpp: 9,
-      go: 8,
+      cpp: 11,
+      go: 6,
     },
     starterCode: {
       javascript: `function lengthOfLongestSubstring(s) {
@@ -336,12 +348,19 @@ int lengthOfLongestSubstring(string s) {
     buggySteps: [
       { step: "r=0..1 ('ab')", detail: "seen={a:0, b:1}, left=0, best=2" },
       { step: "r=2 ('b')", detail: "duplicate 'b' → left jumps to 2" },
-      { step: "r=3 ('a')", detail: "seen['a']=0 → left rewinds to 1! best=3", bad: true },
+      {
+        step: "r=3 ('a')",
+        detail: "seen['a']=0 → left rewinds to 1! best=3",
+        bad: true,
+      },
     ],
     fixedSteps: [
       { step: "r=0..1 ('ab')", detail: "seen={a:0, b:1}, left=0, best=2" },
       { step: "r=2 ('b')", detail: "left = max(0, 1+1) → 2" },
-      { step: "r=3 ('a')", detail: "left = max(2, 0+1) → stays 2, best=2 ✓" },
+      {
+        step: "r=3 ('a')",
+        detail: "left = max(2, 0+1) → stays 2, best=2 ✓",
+      },
     ],
   },
 ];
@@ -356,24 +375,24 @@ export default function DucktraceWorkspace() {
   const [code, setCode] = useState<string>(
     currentProblem.starterCode["javascript"]
   );
-  const [cursorLine, setCursorLine] = useState<number>(3);
-  const [flaggedLine, setFlaggedLine] = useState<number | null>(3);
+  const [cursorLine, setCursorLine] = useState<number>(6);
+  const [flaggedLine, setFlaggedLine] = useState<number | null>(6);
   const [aiStatus, setAiStatus] = useState<
     "bug" | "optimization" | "question" | "praise" | "problem"
   >("bug");
 
   const [aiHeadline, setAiHeadline] = useState<string>(
-    "Look closely at how `best` and `current` are initialized."
+    "Line 6 Zero-Clamp Edge Case"
   );
   const [aiSpeech, setAiSpeech] = useState<string>(
-    "Hey! I'm watching your code live. Right now `best` starts at 0 and `current` clamps at 0 — walk me through what happens if every number in `nums` is negative."
+    "Hey! I'm watching your code live. On line 6 you clamp current at 0 and start best at 0 — what happens if every number in nums is negative?"
   );
   const [history, setHistory] = useState<ChatTurn[]>([
     {
       id: "init-1",
       role: "ai",
-      text: "Hey! I'm watching your code live. Right now `best` starts at 0 and `current` clamps at 0 — walk me through what happens if every number in `nums` is negative.",
-      lineNumber: 3,
+      text: "Hey! I'm watching your code live. On line 6 you clamp current at 0 and start best at 0 — what happens if every number in nums is negative?",
+      lineNumber: 6,
       status: "bug",
     },
   ]);
@@ -383,7 +402,9 @@ export default function DucktraceWorkspace() {
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [isTypingCode, setIsTypingCode] = useState<boolean>(false);
   const [voiceMuted, setVoiceMuted] = useState<boolean>(false);
+  const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
   const [followCursorOrb, setFollowCursorOrb] = useState<boolean>(false);
+  const [llmSource, setLlmSource] = useState<"freellmapi" | "cloud">("freellmapi");
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({
     x: 900,
     y: 300,
@@ -400,6 +421,16 @@ export default function DucktraceWorkspace() {
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const autoWatchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastAnalyzedCodeRef = useRef<string>(code);
+  const liveCallRef = useRef<boolean>(false);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    liveCallRef.current = liveCallActive;
+  }, [liveCallActive]);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [history]);
 
   // Track mouse position for optional floating companion mode
   useEffect(() => {
@@ -410,24 +441,36 @@ export default function DucktraceWorkspace() {
     return () => window.removeEventListener("mousemove", handleMove);
   }, []);
 
-  // Animate subtle scale pulse while the AI is talking
+  // Subtle scale pulse while the Robot is talking
   useEffect(() => {
     if (!isSpeaking) {
       setSpeechPulse(0);
       return;
     }
     const interval = setInterval(() => {
-      setSpeechPulse(Math.floor(Math.random() * 6) + 2);
+      setSpeechPulse(Math.floor(Math.random() * 5) + 2);
     }, 150);
     return () => clearInterval(interval);
   }, [isSpeaking]);
 
+  // Forward declaration ref so TTS onend can auto-restart the mic in Live Call mode
+  const startMicRef = useRef<() => void>(() => {});
+
   // Web Speech Synthesis (Text-to-Speech)
   const speakOutLoud = useCallback(
     (text: string) => {
-      if (typeof window === "undefined" || voiceMuted || !("speechSynthesis" in window)) {
+      if (
+        typeof window === "undefined" ||
+        voiceMuted ||
+        !("speechSynthesis" in window)
+      ) {
         setIsSpeaking(true);
-        const timer = setTimeout(() => setIsSpeaking(false), 3200);
+        const timer = setTimeout(() => {
+          setIsSpeaking(false);
+          if (liveCallRef.current) {
+            startMicRef.current();
+          }
+        }, 2800);
         return () => clearTimeout(timer);
       }
 
@@ -435,7 +478,7 @@ export default function DucktraceWorkspace() {
         window.speechSynthesis.cancel();
         const cleanText = text.replace(/`/g, "");
         const utterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.rate = 1.04;
+        utterance.rate = 1.05;
         utterance.pitch = 1.02;
 
         const voices = window.speechSynthesis.getVoices();
@@ -449,7 +492,12 @@ export default function DucktraceWorkspace() {
         if (preferred) utterance.voice = preferred;
 
         utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => setIsSpeaking(false);
+        utterance.onend = () => {
+          setIsSpeaking(false);
+          if (liveCallRef.current) {
+            setTimeout(() => startMicRef.current(), 250);
+          }
+        };
         utterance.onerror = () => setIsSpeaking(false);
 
         window.speechSynthesis.speak(utterance);
@@ -491,7 +539,108 @@ export default function DucktraceWorkspace() {
     []
   );
 
-  // Call the AI Coach endpoint
+  // Direct call to local FreeLLMAPI (http://127.0.0.1:31415/v1/chat/completions) with model "auto:fast"
+  const callDirectFreeLLM = async (payload: {
+    code: string;
+    language: string;
+    problemTitle: string;
+    problemStatement: string;
+    userMessage: string;
+    trigger: string;
+    cursorLine: number;
+    history: { role: "ai" | "user"; text: string }[];
+  }) => {
+    const numberedCode = payload.code
+      .split("\n")
+      .map((l, i) => `${i + 1}: ${l}`)
+      .join("\n");
+
+    const recentTurns = payload.history
+      .slice(-8)
+      .map((h) => `${h.role === "user" ? "User" : "Robot Coach"}: ${h.text}`)
+      .join("\n");
+
+    const systemPrompt = `You are Clay, a sharp, friendly 1-on-1 voice pair-programming partner inside Ducktrace.
+You are on a live voice call watching the user write code in real time.
+Rules:
+1. Keep "speech" to 1-2 natural spoken sentences (max 38 words) suitable for text-to-speech. No markdown or backticks in "speech".
+2. Answer what the user just said directly and reference specific line numbers in their code.
+3. Guide them Socratically on edge cases or optimizations without spoiling the entire answer at once.
+Return ONLY valid JSON:
+{"speech":"...","headline":"3-6 word badge","lineNumber":6,"status":"bug"}`;
+
+    const userPrompt = `Problem: ${payload.problemTitle} (${payload.problemStatement})
+Language: ${payload.language} | Cursor Line: ${payload.cursorLine}
+Code:
+${numberedCode}
+
+Conversation so far:
+${recentTurns}
+
+${
+  payload.userMessage
+    ? `User just said: "${payload.userMessage}"`
+    : `Trigger: ${payload.trigger}. React to their code.`
+}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+
+    try {
+      const res = await fetch(FREE_LLM_BASE_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${FREE_LLM_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: FREE_LLM_MODEL,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const raw = data?.choices?.[0]?.message?.content || "";
+      const firstBrace = raw.indexOf("{");
+      const lastBrace = raw.lastIndexOf("}");
+      if (firstBrace !== -1 && lastBrace !== -1) {
+        const parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1));
+        if (parsed.speech) {
+          setLlmSource("freellmapi");
+          return {
+            speech: String(parsed.speech).replace(/`/g, ""),
+            headline: parsed.headline || "FreeLLM auto:fast",
+            lineNumber:
+              typeof parsed.lineNumber === "number"
+                ? parsed.lineNumber
+                : payload.cursorLine,
+            status: parsed.status || "question",
+          };
+        }
+      }
+      // If plain text was returned instead of JSON, still speak it!
+      if (raw.trim()) {
+        setLlmSource("freellmapi");
+        return {
+          speech: raw.replace(/`/g, "").trim().slice(0, 240),
+          headline: "Live 1-on-1 Reply",
+          lineNumber: payload.cursorLine,
+          status: "question",
+        };
+      }
+      return null;
+    } catch {
+      clearTimeout(timer);
+      return null;
+    }
+  };
+
+  // Call the AI Coach (tries local FreeLLMAPI 127.0.0.1:31415 first, then /api/coach)
   const askCoach = useCallback(
     async (
       trigger: "code_change" | "voice" | "problem_brief" | "hint",
@@ -504,28 +653,37 @@ export default function DucktraceWorkspace() {
       const activeLang = overrideLang ?? language;
       const activeProb = overrideProblem ?? currentProblem;
 
+      const requestPayload = {
+        code: activeCode,
+        language: activeLang,
+        problemTitle: activeProb.title,
+        problemStatement: activeProb.statement,
+        userMessage: userMsg || "",
+        trigger,
+        cursorLine,
+        history: history.slice(-8).map((h) => ({
+          role: h.role,
+          text: h.text,
+        })),
+      };
+
       setIsAnalyzing(true);
       try {
-        const res = await fetch("/api/coach", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            code: activeCode,
-            language: activeLang,
-            problemTitle: activeProb.title,
-            problemStatement: activeProb.statement,
-            userMessage: userMsg || "",
-            trigger,
-            cursorLine,
-            history: history.slice(-6).map((h) => ({
-              role: h.role,
-              text: h.text,
-            })),
-          }),
-        });
+        // 1. Try local FreeLLMAPI daemon (http://127.0.0.1:31415/v1/chat/completions with auto:fast)
+        let data: any = await callDirectFreeLLM(requestPayload);
 
-        const data = await res.json();
-        if (data) {
+        // 2. Fallback to Next.js /api/coach route (works on Vercel & localhost)
+        if (!data) {
+          const res = await fetch("/api/coach", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestPayload),
+          });
+          data = await res.json();
+          setLlmSource("cloud");
+        }
+
+        if (data && data.speech) {
           setAiSpeech(data.speech);
           setAiHeadline(data.headline || "Live Code Observation");
           setFlaggedLine(data.lineNumber ?? null);
@@ -543,7 +701,7 @@ export default function DucktraceWorkspace() {
           speakOutLoud(data.speech);
         }
       } catch {
-        // Fallback if offline
+        // Ignore transient network errors
       } finally {
         setIsAnalyzing(false);
       }
@@ -603,42 +761,37 @@ export default function DucktraceWorkspace() {
   };
 
   // Send user voice or text message to the AI
-  const handleUserSubmit = (textToSubmit?: string) => {
-    const finalMsg = (textToSubmit ?? userDraft).trim();
-    if (!finalMsg) return;
+  const handleUserSubmit = useCallback(
+    (textToSubmit?: string) => {
+      const finalMsg = (textToSubmit ?? userDraft).trim();
+      if (!finalMsg) return;
 
-    setHistory((prev) => [
-      ...prev,
-      {
-        id: `${Date.now()}-user`,
-        role: "user",
-        text: finalMsg,
-      },
-    ]);
-    setUserDraft("");
-    askCoach("voice", finalMsg);
-  };
+      setHistory((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-user`,
+          role: "user",
+          text: finalMsg,
+        },
+      ]);
+      setUserDraft("");
+      askCoach("voice", finalMsg);
+    },
+    [userDraft, askCoach]
+  );
 
-  // Web Speech Recognition (Speech-to-Text Mic)
-  const toggleMicListening = () => {
+  // Start SpeechRecognition microphone session
+  const startListeningSession = useCallback(() => {
     if (typeof window === "undefined") return;
-
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      return;
-    }
-
     const SpeechRecognition =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
 
-    if (!SpeechRecognition) {
-      alert(
-        "Browser SpeechRecognition is available in Chrome/Edge/Safari. You can also type or click any quick voice prompt below!"
-      );
-      return;
-    }
+    if (!SpeechRecognition) return;
+
+    try {
+      recognitionRef.current?.stop();
+    } catch {}
 
     window.speechSynthesis?.cancel();
     setIsSpeaking(false);
@@ -671,6 +824,15 @@ export default function DucktraceWorkspace() {
       setIsListening(false);
       if (finalTranscript.trim()) {
         handleUserSubmit(finalTranscript.trim());
+      } else if (liveCallRef.current && !window.speechSynthesis?.speaking) {
+        // Keep listening in hands-free call mode if user paused
+        setTimeout(() => {
+          if (liveCallRef.current && !window.speechSynthesis?.speaking) {
+            try {
+              recognition.start();
+            } catch {}
+          }
+        }, 400);
       }
     };
 
@@ -679,7 +841,40 @@ export default function DucktraceWorkspace() {
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {}
+  }, [handleUserSubmit]);
+
+  useEffect(() => {
+    startMicRef.current = startListeningSession;
+  }, [startListeningSession]);
+
+  // Toggle single push-to-talk or continuous 1-on-1 Live Call
+  const toggleMicListening = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+    startListeningSession();
+  };
+
+  const toggleLiveCall = () => {
+    if (liveCallActive) {
+      setLiveCallActive(false);
+      liveCallRef.current = false;
+      recognitionRef.current?.stop();
+      window.speechSynthesis?.cancel();
+      setIsListening(false);
+      setIsSpeaking(false);
+    } else {
+      setLiveCallActive(true);
+      liveCallRef.current = true;
+      speakOutLoud(
+        "1 on 1 call connected! Talk to me anytime while you edit the code — what are you thinking about line 6?"
+      );
+    }
   };
 
   // Run test cases against user code
@@ -693,7 +888,6 @@ export default function DucktraceWorkspace() {
   const currentLangMeta =
     LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
 
-  // Dynamic sizing for ClayRobot (default scale is 48 in Originkit)
   const dynamicRobotScale = isSpeaking
     ? 52 + speechPulse
     : isListening
@@ -790,6 +984,24 @@ export default function DucktraceWorkspace() {
 
         {/* Right Controls */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <span className="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/70 font-mono whitespace-nowrap shrink-0">
+            {llmSource === "freellmapi"
+              ? "⚡ FreeLLM (auto:fast)"
+              : "⚡ Live AI Coach"}
+          </span>
+
+          <button
+            onClick={toggleLiveCall}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              liveCallActive
+                ? "bg-emerald-500 text-black border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
+                : "bg-[#F1F054] text-black border-[#F1F054] hover:bg-[#faf873]"
+            }`}
+          >
+            <span>{liveCallActive ? "🔴" : "📞"}</span>
+            {liveCallActive ? "1-on-1 Call Active" : "Start 1-on-1 Voice Call"}
+          </button>
+
           <button
             onClick={() => setFollowCursorOrb((v) => !v)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
@@ -799,7 +1011,7 @@ export default function DucktraceWorkspace() {
             }`}
           >
             <span>🤖</span>
-            {followCursorOrb ? "Dock Robot in Studio" : "Float Robot on Cursor"}
+            {followCursorOrb ? "Dock Robot" : "Float on Cursor"}
           </button>
 
           <button
@@ -813,7 +1025,7 @@ export default function DucktraceWorkspace() {
                 : "bg-white/5 border-white/10 text-white/50"
             }`}
           >
-            {voiceMuted ? "🔇 Voice Muted" : "🔊 Wispr Voice On"}
+            {voiceMuted ? "🔇 Muted" : "🔊 Voice On"}
           </button>
         </div>
       </header>
@@ -901,7 +1113,7 @@ export default function DucktraceWorkspace() {
               {isAnalyzing ? (
                 <span className="text-[#F1F054] flex items-center gap-1.5 animate-pulse whitespace-nowrap">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#F1F054]" />
-                  Robot inspecting edit...
+                  Robot thinking...
                 </span>
               ) : (
                 <span className="text-emerald-400/80 flex items-center gap-1.5 whitespace-nowrap">
@@ -1075,11 +1287,11 @@ export default function DucktraceWorkspace() {
                 />
                 <span className="text-white/80 font-medium">
                   {isListening
-                    ? "Listening to your voice..."
+                    ? "Listening to you — speak naturally..."
                     : isSpeaking
                     ? "Clay Robot is speaking..."
-                    : isTypingCode
-                    ? "Watching you type..."
+                    : liveCallActive
+                    ? "1-on-1 Call Active — Hands-Free"
                     : "Click Robot to hop • Move cursor to walk"}
                 </span>
               </div>
@@ -1091,9 +1303,9 @@ export default function DucktraceWorkspace() {
               )}
             </div>
 
-            {/* Clay Robot Studio Cyclorama Frame (exact Originkit look) */}
+            {/* Clay Robot Studio Cyclorama Frame */}
             {!followCursorOrb ? (
-              <div className="w-full max-w-[440px] aspect-[4/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.55)] relative">
+              <div className="w-full max-w-[430px] aspect-[4/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.55)] relative">
                 <MarbleSprite
                   colors={{
                     clay: "#F1F054",
@@ -1201,7 +1413,7 @@ export default function DucktraceWorkspace() {
             </div>
 
             <div className="space-y-2 pt-1">
-              {history.slice(-6).map((item) => (
+              {history.slice(-8).map((item) => (
                 <div
                   key={item.id}
                   className={`p-3 rounded-xl text-xs leading-relaxed ${
@@ -1212,13 +1424,16 @@ export default function DucktraceWorkspace() {
                 >
                   <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-50 mb-1">
                     <span>
-                      {item.role === "user" ? "You (Voice / Chat)" : "Clay Robot Coach"}
+                      {item.role === "user"
+                        ? "You (Voice / Chat)"
+                        : "Clay Robot Coach"}
                     </span>
                     {item.lineNumber && <span>Line {item.lineNumber}</span>}
                   </div>
                   {item.text}
                 </div>
               ))}
+              <div ref={transcriptEndRef} />
             </div>
           </div>
 
@@ -1246,7 +1461,7 @@ export default function DucktraceWorkspace() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") handleUserSubmit();
                 }}
-                placeholder="Or type your thought out loud to the Robot..."
+                placeholder="Speak via mic or type anything to your Robot..."
                 className="flex-1 h-10 px-3.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-[#F1F054]"
               />
 
