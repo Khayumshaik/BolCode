@@ -1,366 +1,556 @@
-// @ts-nocheck
 /* eslint-disable */
-// Cobalt Sprite — Originkit
+// Clay Robot — Originkit
 "use client"
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 
-const DEFAULTS = {
-    face: "eyes",
-    background: "#000000",
-    scale: 90,
-    spriteColor: "#C5A925",
-    frost: 5,
-    follow: "frame",
-    reach: 10,
-    lean: 10,
-    blink: 10,
-    float: 15,
-}  as const
+const REF_W = 1200
+const REF_H = 900
+const REF_ASPECT = REF_W / REF_H
+const DEFAULT_BACKGROUND = {
+    top: "#909EA9",
+    bottom: "#CCD0D3",
+    shadow: "#2E4D6A",
+    shadowDepth: 100,
+}
+const DEFAULT_COLORS = {
+    clay: "#F1F054",
+    visor: "#22225E",
+    eyes: "#FFFFFF",
+}
+const DEFAULT_PLACEMENT = { x: 0, y: 0, angle: 0, tilt: 0 }
+const DEFAULT_RESPONSE = {
+    track: "page" as "page" | "frame",
+    headTurn: 7,
+    eyeTravel: 6,
+    followSpeed: 6,
+    hop: 6,
+}
 const DEFAULT_ADVANCED = {
-    restX: 12,
-    restY: 10,
-    roll: -10,
-    maxTurn: 38,
-    seamAngle: 55,
-    seamTilt: 64,
-    seamOffset: -5,
-    shell: 4.5,
-    lip: 6,
-    spriteSize: 59.3,
-    eyeGap: 45,
-    eyeLength: 34,
-    eyeWidth: 10,
-    eyeColor: "#F3F2F8",
-    lightAngle: 0,
-    gloss: 100,
-    glow: 100,
-    grain: 100,
-    followMs: 90,
-    blinkMs: 150,
+    cameraDistance: 30,
+    sunAngle: 90,
+    sunElevation: 25,
+    sunStrength: 1,
+    skyStrength: 1,
+    shadowSoftness: 6,
+    occlusion: 1,
+    eyeGlow: 0.6,
+    gradientCurve: 1.3,
 }
-type Advanced = typeof DEFAULT_ADVANCED
+const DEFAULTS = {
+    walk: true,
+    walkSpeed: 3.3,
+    wave: true,
+    scale: 48,
+    animate: true,
+    delay: 0.2,
+    glance: 7,
+    blink: true,
+}
 
-export interface MarbleSpriteProps {
-    face?: "eyes" | "none"
-    background?: string
+const CAM_Y = 3.33
+const FRAME_UNITS = REF_H / 100
+const ROLL_CY = 2.95 - CAM_Y
+const HEAD_Y = 4.08
+const PIVOT_Y = 2.55
+const LOOK_Z = 7
+const BODY_SHARE = 0.28
+const HEAD_ROLL = -0.16
+const EYE_X = 0.62
+const EYE_UP = 0.46
+const EYE_DOWN = 0.2
+const BLINK_S = 0.17
+const HOP_CROUCH = 0.09
+const HOP_AIR = 0.46
+const LAND_S = 0.55
+const JOY_S = 0.95
+const DROP_S = 0.62
+const DROP_FROM = 9.5
+const STRIDE = 0.62
+const STEP_LIFT = 0.17
+const WADDLE = 0.075
+const BOB = 0.05
+const ARM_SWING = 0.5
+const WALK_TURN = 0.5
+const WALK_MARGIN = 3.05
+const WALK_START = 0.6
+const ARM_REST = 0.28
+const WAVE_UP = 0.35
+const WAVE_HOLD = 1.5
+const WAVE_DOWN = 0.4
+const WAVE_RAISE = 2.0
+const WAVE_SWAY = 0.3
+const WAVE_HZ = 2.3
+const SKY = [0.456, 0.52, 0.541]
+const SKY_UP = [0.03, 0.019, 0.011]
+const SKY_SIDE = [0.01, 0.052, 0.081]
+const SKY_AWAY = [-0.151, -0.124, -0.087]
+const SUN = [0.293, 0.227, 0.17]
+const DPR_CAP = 2
+const PIXEL_BUDGET = 2.6e6
+const LEVELS = [1, 0.85, 0.72, 0.6]
+
+export interface ClayRobotBackground {
+    top?: string
+    bottom?: string
+    shadow?: string
+    shadowDepth?: number
+}
+export interface ClayRobotColors {
+    clay?: string
+    visor?: string
+    eyes?: string
+}
+export interface ClayRobotPlacement {
+    x?: number
+    y?: number
+    angle?: number
+    tilt?: number
+}
+export interface ClayRobotResponse {
+    track?: "page" | "frame"
+    headTurn?: number
+    eyeTravel?: number
+    followSpeed?: number
+    hop?: number
+}
+export interface ClayRobotAdvanced {
+    cameraDistance?: number
+    sunAngle?: number
+    sunElevation?: number
+    sunStrength?: number
+    skyStrength?: number
+    shadowSoftness?: number
+    occlusion?: number
+    eyeGlow?: number
+    gradientCurve?: number
+}
+export interface ClayRobotProps {
+    background?: ClayRobotBackground
+    colors?: ClayRobotColors
     scale?: number
-    spriteColor?: string
-    frost?: number
-    follow?: "page" | "frame" | "off"
-    reach?: number
-    lean?: number
-    blink?: number
-    float?: number
-    advanced?: Partial<Advanced>
+    placement?: ClayRobotPlacement
+    animate?: boolean
+    delay?: number
+    response?: ClayRobotResponse
+    glance?: number
+    walk?: boolean
+    walkSpeed?: number
+    wave?: boolean
+    blink?: boolean
+    advanced?: ClayRobotAdvanced
     style?: CSSProperties
+    [key: string]: unknown
 }
 
-const VERT = `
-attribute vec2 aPos;
-void main() {
-    gl_Position = vec4(aPos, 0.0, 1.0);
-}
-`
-const FRAG = `
-uniform vec2  uCenter;
-uniform float uRadius;
-uniform vec3  uSeamN;
-uniform float uSeamD;
-uniform float uRi;
-uniform float uLip;
-uniform vec3  uBallC;
-uniform float uBallR;
-uniform mat3  uRot;
-uniform vec4  uEye;
-uniform float uFace;
-uniform vec3  uBall;
-uniform vec3  uEyeCol;
-uniform vec3  uBg;
-uniform float uFrost;
-uniform float uGloss;
-uniform float uGlow;
-uniform float uGrain;
-uniform vec2  uLight;
-uniform float uDpr;
-uniform float uTime;
-const float IOR = 1.5;
-float hash13(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return fract((p.x + p.y) * p.z);
-}
-float stad(vec2 m, vec2 c, float a, float hl, float hw, float blur) {
-    vec2 d = m - c;
-    float ca = cos(a), sa = sin(a);
-    vec2 q = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y);
-    q.x = max(abs(q.x) - hl, 0.0);
-    float w = hw + blur;
-    float k = length(q) / w;
-    float v = smoothstep(1.0, 0.6, k) * 0.8 + exp(-k * k * 0.9) * 0.2;
-    return v * (hw / w) * ((hl + hw) / (hl + w));
-}
-vec2 polar(float r, float deg) {
-    float a = radians(deg);
-    return r * vec2(cos(a), sin(a));
-}
-vec3 env(vec3 R, float blur, float ring, float mz, float upper) {
-    vec3 h = R + vec3(0.0, 0.0, 1.0);
-    float lh = length(h);
-    vec2 m = lh > 1e-4 ? h.xy / lh : normalize(R.xy + 1e-6);
-    m *= mz;
-    m = vec2(uLight.x * m.x + uLight.y * m.y, -uLight.y * m.x + uLight.x * m.y);
-    float rm = length(m);
-    vec3 c = vec3(0.0);
-    float mg = 0.3 + blur * 3.0;
-    if (m.x > -0.25 - mg && m.y > 0.25 - mg) {
-        float s = 0.0;
-        s += stad(m, polar(0.884, 92.7), radians(161.0), 0.040, 0.024, blur) * upper;
-        s += stad(m, polar(0.839, 73.1), radians(149.0), 0.130, 0.040, blur) * upper;
-        s += stad(m, polar(0.892, 61.1), radians(144.0), 0.145, 0.033, blur) * upper;
-        s += stad(m, polar(0.884, 33.4), radians(120.0), 0.160, 0.036, blur) * 0.9;
-        s += stad(m, polar(0.825, 34.2), radians(116.0), 0.105, 0.040, blur);
-        c = vec3(1.0, 0.99, 0.98) * 30.0 * s;
-    }
-    c += vec3(0.93, 0.95, 1.0) * 3.2 * smoothstep(0.982, 0.999, rm) * ring;
-    c += vec3(0.9, 0.93, 1.0) * 0.05 * smoothstep(-0.2, 0.9, m.y) * (1.0 - rm * rm * 0.5);
-    return c;
-}
-float fres(float c) {
-    c = clamp(c, 0.0, 1.0);
-    return 0.04 + 0.96 * pow(1.0 - c, 5.0);
-}
-float frostLight(vec3 P, float ext) {
-    vec3 n = normalize(P);
-    float kl = max(dot(n, normalize(vec3(-0.95, -0.15, 0.30))), 0.0);
-    float kb = max(dot(n, normalize(vec3(0.55, -0.60, -0.60))), 0.0);
-    vec3 Lo = normalize(vec3(-0.10, 0.15, 0.98));
-    vec3 oc = uBallC - P;
-    float tc = max(dot(oc, Lo), 0.0);
-    float dist = length(oc - Lo * tc);
-    float shade = smoothstep(uBallR * 0.95, uBallR * 1.12, dist);
-    return 0.02 + ext * 1.1 * kl * kl * kl + (0.85 * kb * kb + 0.05) * shade;
-}
-vec2 sphereHit(vec3 ro, vec3 rd, vec3 c, float r) {
-    vec3 oc = ro - c;
-    float b = dot(oc, rd);
-    float h = b * b - (dot(oc, oc) - r * r);
-    if (h < 0.0) return vec2(-1.0);
-    h = sqrt(h);
-    return vec2(-b - h, -b + h);
-}
-vec4 pill(vec2 q, float px) {
-    float open = max(uEye.w, 0.12);
-    float hl = uEye.y * open;
-    float hw = uEye.z * mix(0.7, 1.0, open);
-    vec2 a = vec2(q.x, max(abs(q.y) - hl, 0.0) * sign(q.y));
-    a.y /= mix(0.45, 1.0, open);
-    float dd = length(a);
-    float cov = smoothstep(hw + px, hw - px, dd);
-    float hgt = sqrt(max(hw * hw - dd * dd, 0.0));
-    vec2 dir = dd > 1e-5 ? a / dd : vec2(0.0);
-    return vec4(cov, dir * dd, hgt);
-}
-vec3 shadeBall(vec3 P, vec3 rd, float px) {
-    vec3 N = normalize(P - uBallC);
-    vec3 nl = N * uRot;
-    vec3 albedo = uBall;
-    float eye = 0.0;
-    vec3 Ns = N;
-    if (uFace > 0.5 && nl.z > cos(min(uEye.x + uEye.y + uEye.z + 0.05, 3.0))) {
-        float lon = atan(nl.x, nl.z);
-        float lat = asin(clamp(nl.y, -1.0, 1.0));
-        float cl = cos(lat);
-        float pa = px / uBallR * 1.2;
-        float side = lon < 0.0 ? -1.0 : 1.0;
-        vec2 q = vec2((lon - side * uEye.x) * cl, lat);
-        vec4 e = pill(q, pa);
-        if (e.x > 0.0) {
-            vec3 tu = vec3(cos(lon), 0.0, -sin(lon));
-            vec3 tv = vec3(-sin(lat) * sin(lon), cl, -sin(lat) * cos(lon));
-            vec3 bent = normalize(nl * max(e.w, 1e-4) + (tu * e.y + tv * e.z) * 0.85);
-            Ns = normalize(uRot * bent);
-            eye = e.x;
-            albedo = mix(albedo, uEyeCol, e.x);
-        }
-    }
-    vec3 n = normalize(mix(N, Ns, eye));
-    vec3 Lk = normalize(vec3(0.62, 0.62, 0.48));
-    float d = clamp((dot(n, Lk) + 0.6) / 1.6, 0.0, 1.0);
-    vec3 c = albedo * (0.80 + 0.30 * d);
-    float rimLift = pow(1.0 - clamp(n.z, 0.0, 1.0), 1.6) *
-                    smoothstep(-0.5, 0.7, dot(n.xy, vec2(0.55, 0.83)));
-    c += vec3(0.30, 0.31, 0.29) * rimLift * (1.0 - eye);
-    float wash = pow(max(dot(n, normalize(vec3(0.62, 0.62, 0.35))), 0.0), 1.5);
-    c += vec3(0.45, 0.46, 0.42) * wash * (1.0 - eye);
-    c += vec3(0.30) * pow(max(dot(n, normalize(vec3(0.58, 0.50, 0.64))), 0.0), 2.2) * eye;
-    vec3 R = reflect(rd, n);
-    float F = 0.04 + 0.96 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
-    c += env(R, mix(0.06, 0.04, eye), 0.10, 1.15, 0.15) * mix(F * 1.2, F * 1.8 + 0.03, eye) * uGloss;
-    c = mix(c, c * vec3(0.86, 0.87, 1.0), eye * (1.0 - d));
-    return c;
-}
-vec3 backWall(vec3 Pw, vec3 rd, float px) {
-    vec3 Nin = -Pw / uRi;
-    float side = dot(uSeamN, Pw) - uSeamD;
-    float fm = smoothstep(0.012, -0.012, side) * min(uFrost, 1.0);
-    float F = fres(dot(-rd, Nin));
-    vec3 clear = uBg * 0.85 + env(reflect(rd, Nin), 0.02, 0.4, 1.0, 1.0) * F * 0.55 * uGloss;
-    float g = smoothstep(0.25, 0.8, 1.0 - abs(dot(rd, Nin)));
-    clear += vec3(0.003, 0.0035, 0.005) + vec3(0.040, 0.042, 0.052) * g * g;
-    if (fm <= 0.0) return clear;
-    vec3 frosted = vec3(0.84, 0.88, 0.97) * 0.42 * frostLight(Pw, 0.25);
-    return mix(clear, frosted, fm);
-}
-vec4 seamBand(vec2 p, float px) {
-    if (abs(uSeamN.z) < 1e-3) return vec4(0.0, 0.0, -9.0, 0.0);
-    float zp = (uSeamD - uSeamN.x * p.x - uSeamN.y * p.y) / uSeamN.z;
-    vec3 P = vec3(p, zp);
-    float rp = length(P);
-    if (rp < uLip - 0.02 || rp > 1.0) return vec4(0.0, 0.0, zp, 0.0);
-    vec2 g = (P.xy - P.z * uSeamN.xy / uSeamN.z) / max(rp, 1e-4);
-    float sw = 1.0 - uLip;
-    float s = (rp - uLip) / sw;
-    float ds = length(g) * px / sw;
-    float body = smoothstep(-ds, ds, s) * smoothstep(1.0 + ds, 1.0 - ds, s);
-    float w = max(1.3 * ds, 0.07);
-    float lines = 0.0;
-    lines += 1.00 * smoothstep(max(1.8 * ds, 0.14), 0.0, abs(s - 0.90));
-    lines += 0.70 * smoothstep(w, 0.0, abs(s - 0.50));
-    lines += 0.85 * smoothstep(w, 0.0, abs(s - 0.08));
-    float dark = 0.0;
-    dark += smoothstep(w * 1.3, 0.0, abs(s - 0.70));
-    dark += smoothstep(w * 1.1, 0.0, abs(s - 0.29));
-    return vec4(body, clamp(lines, 0.0, 1.0), zp, clamp(dark, 0.0, 1.0));
-}
-float tone(float x) {
-    return x < 0.8 ? x : 0.8 + 0.2 * (1.0 - exp(-(x - 0.8) / 0.2));
-}
-void main() {
-    float px = 1.0 / uRadius;
-    vec2 p = (gl_FragCoord.xy - uCenter) * px;
-    float r = length(p);
-    vec3 rd = vec3(0.0, 0.0, -1.0);
-    float x = max(r - 1.0, 0.0);
-    vec3 halo = vec3(0.92, 0.95, 1.0) * (0.11 * exp(-x / 0.006) + 0.03 * exp(-x / 0.02)) * uGlow;
-    vec3 col = uBg;
-    float cov = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
-    if (cov > 0.0) {
-        float rr = min(r, 0.99999);
-        vec3 P0 = vec3(p, sqrt(1.0 - rr * rr));
-        vec3 N0 = P0;
-        float Fo = fres(N0.z);
-        vec3 refl = env(reflect(rd, N0), 0.0, 1.0, 1.0, 1.0) * Fo * uGloss;
-        float frontSide = dot(uSeamN, P0) - uSeamD;
-        float fm = smoothstep(0.012, -0.012, frontSide) * min(uFrost, 1.0);
-        float thick = max(uFrost - 1.0, 0.0);
-        vec3 r1 = refract(rd, N0, 1.0 / IOR);
-        vec2 hi = sphereHit(P0, r1, vec3(0.0), uRi);
-        vec3 Pi = P0 + r1 * hi.x;
-        vec3 Ni = Pi / uRi;
-        vec3 r2 = refract(r1, Ni, IOR);
-        vec3 inner;
-        float ballZ = -9.0;
-        float tir = 1.0 - step(0.0, hi.x) * step(1e-4, dot(r2, r2));
-        if (tir < 0.5) {
-            vec2 hb = sphereHit(Pi, r2, uBallC, uBallR);
-            if (hb.x > 0.0) {
-                vec3 Pb = Pi + r2 * hb.x;
-                ballZ = Pb.z;
-                inner = shadeBall(Pb, r2, px);
-            } else {
-                vec2 hw = sphereHit(Pi, r2, vec3(0.0), uRi);
-                inner = backWall(Pi + r2 * hw.y, r2, px);
-            }
-            inner *= vec3(0.96, 0.975, 0.985);
-            if (fm > 0.0) {
-                vec3 oc = uBallC - Pi;
-                float tc = max(dot(oc, r2), 0.0);
-                float dist = length(oc - r2 * tc);
-                float bc = smoothstep(uBallR + 0.24, uBallR - 0.22, dist);
-                vec3 behind = mix(inner * 0.35, uBall * 0.60, bc);
-                float milk = pow(smoothstep(0.80 + 0.2 * thick, 0.22, N0.z), 1.8 - 1.0 * thick);
-                float sharp = smoothstep(0.75, 0.95, N0.z) * (1.0 - thick);
-                behind = mix(behind, inner, sharp * 0.3);
-                float scatter = (0.55 + frostLight(P0, 0.85)) * (0.02 + 0.98 * milk);
-                vec3 frosted = behind * (1.0 - milk * 0.8) + vec3(0.88, 0.90, 0.97) * scatter;
-                inner = mix(inner, frosted, fm);
-            }
-        } else {
-            vec3 rt = reflect(r1, normalize(Pi));
-            if (hi.x <= 0.0) rt = r1;
-            vec2 ho = sphereHit(P0 + r1 * max(hi.x, 0.0), rt, vec3(0.0), 1.0);
-            vec3 P2 = P0 + r1 * max(hi.x, 0.0) + rt * ho.y;
-            vec3 r3 = refract(rt, -normalize(P2), IOR);
-            if (dot(r3, r3) < 1e-4) r3 = rt;
-            float b = (r - uRi) / (1.0 - uRi);
-            vec3 clearRim = uBg * 0.6 + env(r3, 0.03, 0.05, 1.0, 1.0) * 0.20 + vec3(0.040, 0.042, 0.052) * (0.8 + 0.6 * b);
-            clearRim += vec3(0.9, 0.93, 1.0) * 0.6 * exp(-pow(b / 0.12, 2.0)) * smoothstep(-0.1, 0.8, p.y);
-            inner = clearRim;
-            if (fm > 0.0) {
-                vec3 frostRim = vec3(0.88, 0.90, 0.97) * (0.55 + frostLight(P0, 0.85)) * 1.15;
-                inner = mix(clearRim, frostRim, fm);
-            }
-        }
-        col = inner * (1.0 - Fo) + refl;
-        vec4 sb = seamBand(p, px);
-        if (sb.x > 0.0 && sb.z > ballZ) {
-            float hidden = sb.z < 0.0 ? fm * 0.85 : 0.0;
-            float a = sb.x * (1.0 - hidden);
-            vec3 edge = vec3(0.95, 0.97, 1.0) * 1.6;
-            vec3 c2 = col * 0.62 + vec3(0.12, 0.125, 0.15) * (0.6 + 0.6 * min(uFrost, 1.0));
-            c2 = mix(c2, c2 * 0.35, sb.w * 0.8);
-            c2 = mix(c2, edge, sb.y);
-            col = mix(col, c2, a);
-        }
-    }
-    col = mix(uBg + halo, col, cov);
-    col = vec3(tone(col.r), tone(col.g), tone(col.b));
-    col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-    vec2 gp = floor(gl_FragCoord.xy / max(uDpr, 1.0));
-    col += (hash13(vec3(gp, uTime)) - 0.5) * (4.0 / 255.0) * uGrain;
-    gl_FragColor = vec4(col, 1.0);
-}
-`
-
-let parseCtx: CanvasRenderingContext2D | null | undefined
-function toRGB(css: string): [number, number, number] {
-    if (!css) return [0, 0, 0]
-    const s = css.trim()
+const colorCache = new Map<string, [number, number, number]>()
+function toRGB(input: string | undefined, fallback: string): [number, number, number] {
+    const key = input || fallback
+    const hit = colorCache.get(key)
+    if (hit) return hit
+    let s = key.trim()
+    const v = /^var\([^,]+,\s*(.+)\)$/.exec(s)
+    if (v) s = v[1].trim()
+    let out: [number, number, number] | null = null
     const hex = /^#([0-9a-f]{3,8})$/i.exec(s)
     if (hex) {
         let h = hex[1]
-        if (h.length === 3 || h.length === 4) {
-            h = h.split("").map((c) => c + c).join("")
-        }
-        const n = parseInt(h.slice(0, 6), 16)
-        return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
-    }
-    const fn = /^rgba?\(([^)]+)\)$/i.exec(s)
-    if (fn) {
-        const v = fn[1]
-            .split(/[\s,/]+/)
-            .filter(Boolean)
-            .slice(0, 3)
-            .map((x) => (x.indexOf("%") >= 0 ? parseFloat(x) * 2.55 : parseFloat(x)))
-        return [(v[0] || 0) / 255, (v[1] || 0) / 255, (v[2] || 0) / 255]
-    }
-    if (typeof document !== "undefined") {
-        if (parseCtx === undefined) parseCtx = document.createElement("canvas").getContext("2d")
-        if (parseCtx) {
-            parseCtx.fillStyle = "#000000"
-            parseCtx.fillStyle = s
-            const out = parseCtx.fillStyle
-            if (typeof out === "string" && out.charAt(0) === "#" && out !== s) return toRGB(out)
+        if (h.length === 3 || h.length === 4)
+            h = h
+                .slice(0, 3)
+                .split("")
+                .map((c) => c + c)
+                .join("")
+        out = [
+            parseInt(h.slice(0, 2), 16) / 255,
+            parseInt(h.slice(2, 4), 16) / 255,
+            parseInt(h.slice(4, 6), 16) / 255,
+        ]
+    } else {
+        const m = /rgba?\(([^)]+)\)/i.exec(s)
+        if (m) {
+            const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat)
+            if (p.length >= 3) out = [p[0] / 255, p[1] / 255, p[2] / 255]
         }
     }
-    return [0, 0, 0]
+    if (!out) out = key === fallback ? [0.5, 0.5, 0.5] : toRGB(fallback, fallback)
+    colorCache.set(key, out)
+    return out
 }
-function lin(css: string): [number, number, number] {
-    const c = toRGB(css)
-    return [Math.pow(c[0], 2.2), Math.pow(c[1], 2.2), Math.pow(c[2], 2.2)]
+const lin = (c: number) => Math.pow(c, 2.2)
+const CLAY_LIN = [0xee, 0xef, 0xeb].map((c) => lin(c / 255))
+
+const VERT = `#version 300 es
+in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
+`
+const FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec2 uRes;
+uniform float uS;
+uniform vec2 uOff;
+uniform vec2 uRoll;
+uniform float uD;
+uniform mat3 uW2S;
+uniform float uScale;
+uniform float uHop;
+uniform vec2 uSq;
+uniform mat3 uBody;
+uniform mat3 uHead;
+uniform vec4 uEye;
+uniform vec3 uBoxMin;
+uniform vec3 uBoxMax;
+uniform vec3 uSun;
+uniform vec3 uSunCol;
+uniform vec3 uSky;
+uniform vec3 uSkyUp;
+uniform vec3 uSkySide;
+uniform vec3 uSkyAway;
+uniform float uSoft;
+uniform float uAO;
+uniform vec3 uBgTop;
+uniform vec3 uBgBot;
+uniform float uCurve;
+uniform vec3 uShadowCol;
+uniform float uShDepth;
+uniform vec3 uClay;
+uniform vec3 uVisor;
+uniform vec3 uEyeCol;
+uniform float uGlow;
+uniform float uWalkX;
+uniform vec2 uFeet;
+uniform vec4 uArms;
+uniform vec2 uArmExt;
+uniform vec4 uBodyBox;
+uniform int uSamples;
+out vec4 fragColor;
+#define CAM_Y ${CAM_Y.toFixed(3)}
+#define FRAME_UNITS ${FRAME_UNITS.toFixed(3)}
+#define ROLL_CY ${ROLL_CY.toFixed(3)}
+#define HEAD_C vec3(0.0, ${HEAD_Y.toFixed(3)}, 0.0)
+#define PIVOT vec3(0.0, ${PIVOT_Y.toFixed(3)}, 0.0)
+float smin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
 }
-function compile(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
+float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+float sdRR(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+float sdSlab(vec3 p, vec2 b, float rc, float hz, float re) {
+    float d = sdRR(p.xy, b, rc);
+    vec2 w = vec2(d + re, abs(p.z) - hz + re);
+    return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - re;
+}
+float sdBox(vec3 p, vec3 b) {
+    vec3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+float sdRBox(vec3 p, vec3 b, float r) {
+    vec3 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
+}
+float sdEll(vec3 p, vec3 r) {
+    float k0 = length(p / r);
+    float k1 = length(p / (r * r));
+    return k0 * (k0 - 1.0) / k1;
+}
+float sdCap(vec3 p, vec3 a, vec3 b, float r) {
+    vec3 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - r;
+}
+float sdArc(vec2 p, vec2 sc, float ra, float rb) {
+    p.x = abs(p.x);
+    return ((sc.y * p.x > sc.x * p.y) ? length(p - sc * ra) : abs(length(p) - ra)) - rb;
+}
+float sdEll2(vec2 p, vec2 r) {
+    float k0 = length(p / r);
+    float k1 = max(length(p / (r * r)), 1e-4);
+    return k0 * (k0 - 1.0) / k1;
+}
+float extrude(float d2, float z, float hz, float re) {
+    vec2 w = vec2(d2 + re, abs(z) - hz + re);
+    return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - re;
+}
+vec2 head(vec3 p, bool fine) {
+    float sh = extrude(sdEll2(p.xy, vec2(2.5, 2.3)), p.z, 0.95, 0.8);
+    vec2 v = p.xy - vec2(0.0, -0.1);
+    sh = smax(sh, -extrude(sdEll2(v, vec2(2.02, 1.8)), p.z - 0.95, 0.3, 0.05), 0.16);
+    vec3 e = vec3(abs(p.x) - 2.6, p.y, p.z + 0.05);
+    vec2 we = vec2(length(e.yz) - 0.42, abs(e.x) - 0.06);
+    float ear = min(max(we.x, we.y), 0.0) + length(max(we, 0.0)) - 0.2;
+    sh = smin(sh, ear, 0.05);
+    if (!fine) return vec2(sh, 1.0);
+    vec2 n = v / vec2(1.98, 1.76);
+    float sz = p.z - 0.62 + 0.12 * dot(n, n);
+    float scr = extrude(sdEll2(v, vec2(1.98, 1.76)), sz, 0.34, 0.17) * 0.9;
+    return sh < scr ? vec2(sh, 1.0) : vec2(scr, 2.0);
+}
+#define SHOULDER vec3(1.017, 1.62, 0.05)
+float body(vec3 p) {
+    float lift = mix(uFeet.x, uFeet.y, smoothstep(-0.3, 0.3, p.x));
+    vec3 q = p;
+    q.y -= lift * (1.0 - smoothstep(0.0, 1.0, q.y));
+    float d = sdRBox(q - vec3(0.0, 1.05, 0.0), vec3(0.99, 1.05, 0.72), 0.5);
+    vec2 ta = vec2(abs(q.x), q.y + 0.06);
+    float tri = max(dot(ta, vec2(0.33, 0.944)) - 0.3 * 0.944, -ta.y);
+    d = smax(d, -max(tri, abs(q.z) - 1.4), 0.17);
+    d *= 1.0 - 1.1 * max(uFeet.x, uFeet.y);
+    vec2 arm = p.x > 0.0 ? uArms.zw : uArms.xy;
+    float ext = p.x > 0.0 ? uArmExt.y : uArmExt.x;
+    vec3 a = p;
+    a.x = abs(a.x);
+    a -= SHOULDER;
+    float c1 = cos(arm.y), s1 = sin(arm.y);
+    a.yz = mat2(c1, s1, -s1, c1) * a.yz;
+    float c2 = cos(arm.x), s2 = sin(arm.x);
+    a.xy = vec2(a.x * c2 + a.y * s2, -a.x * s2 + a.y * c2);
+    a.y += 0.3 + 0.5 * ext;
+    return smin(d, sdEll(a, vec3(0.24 - 0.03 * ext, 0.37 + 0.5 * ext, 0.25 - 0.03 * ext)), 0.06);
+}
+vec3 toBody(vec3 ps) {
+    vec3 pr = ps;
+    pr.x -= uWalkX;
+    pr.y -= uHop;
+    pr /= vec3(uSq.x, uSq.y, uSq.x);
+    return uBody * pr;
+}
+vec3 toHead(vec3 pr) { return uHead * (pr - PIVOT) + PIVOT - HEAD_C; }
+#define HEAD_B vec3(2.9, 2.32, 1.0)
+#define BODY_C vec3(0.0, uBodyBox.x, 0.0)
+#define BODY_B uBodyBox.yzw
+#define REACH 1.5
+vec2 sceneD(vec3 ps, bool fine) {
+    float kq = min(uSq.x, uSq.y);
+    vec3 pr = toBody(ps);
+    vec3 ph = toHead(pr);
+    float bh = sdBox(ph, HEAD_B) * kq;
+    float bb = sdBox(pr - BODY_C, BODY_B) * kq;
+    float far = min(bh, bb);
+    if (far > REACH) return vec2(far, 1.0);
+    vec2 res = vec2(1e5, 1.0);
+    if (bh < bb) {
+        res = head(ph, fine);
+        res.x *= kq;
+        if (bb < res.x) {
+            float d = body(pr) * kq;
+            if (d < res.x) res = vec2(d, 1.0);
+        }
+    } else {
+        res = vec2(body(pr) * kq, 1.0);
+        if (bh < res.x) {
+            vec2 h = head(ph, fine);
+            h.x *= kq;
+            if (h.x < res.x) res = h;
+        }
+    }
+    return res;
+}
+float mapD(vec3 p) { return sceneD(uW2S * p, true).x * uScale; }
+float mapC(vec3 p) { return sceneD(uW2S * p, false).x * uScale; }
+vec3 calcN(vec3 p, float d0, float e) {
+    return normalize(vec3(
+        mapD(p + vec3(e, 0.0, 0.0)),
+        mapD(p + vec3(0.0, e, 0.0)),
+        mapD(p + vec3(0.0, 0.0, e))) - d0);
+}
+vec2 boxT(vec3 ro, vec3 rd) {
+    vec3 o = uW2S * ro;
+    vec3 d = uW2S * rd;
+    vec3 inv = 1.0 / d;
+    vec3 t0 = (uBoxMin - o) * inv;
+    vec3 t1 = (uBoxMax - o) * inv;
+    vec3 lo = min(t0, t1), hi = max(t0, t1);
+    return vec2(max(max(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
+}
+vec2 slab(vec3 o, vec3 d, vec3 c, vec3 b) {
+    vec3 inv = 1.0 / d;
+    vec3 t0 = (c - b - o) * inv;
+    vec3 t1 = (c + b - o) * inv;
+    vec3 lo = min(t0, t1), hi = max(t0, t1);
+    return vec2(max(max(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
+}
+vec2 spanWith(vec2 s, vec2 b) {
+    return b.y > max(b.x, 0.0) ? vec2(min(s.x, b.x), max(s.y, b.y)) : s;
+}
+float softShadow(vec3 ro, vec3 rd) {
+    vec2 bt = boxT(ro, rd);
+    if (bt.y <= max(bt.x, 0.0)) return 1.0;
+    float t = max(bt.x, 0.03 * uScale);
+    float res = 1.0;
+    for (int i = 0; i < 20; i++) {
+        float h = mapC(ro + rd * t);
+        res = min(res, uSoft * h / t);
+        t += clamp(h, 0.04 * uScale, 0.8 * uScale);
+        if (res < 0.003 || t > bt.y) break;
+    }
+    res = clamp(res, 0.0, 1.0);
+    return res * res * (3.0 - 2.0 * res);
+}
+float calcAO(vec3 p, vec3 n) {
+    float occ = 0.0, sc = 1.0;
+    for (int i = 0; i < 5; i++) {
+        float h = (0.03 + 0.14 * float(i)) * uScale;
+        occ += (h - mapD(p + n * h)) * sc;
+        sc *= 0.72;
+    }
+    return mix(0.3, 1.0, clamp(1.0 - uAO * 1.5 * occ / uScale, 0.0, 1.0));
+}
+float skyVis(vec3 p, vec3 n) {
+    vec3 dir = normalize(n + vec3(0.0, 1.0, 0.0));
+    float occ = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float h = (0.4 + 0.5 * float(i)) * uScale;
+        occ += clamp(1.0 - mapC(p + dir * h) / h, 0.0, 1.0);
+    }
+    return 1.0 - uAO * 0.5 * occ / 3.0;
+}
+float eyeSD(vec2 p) {
+    vec2 q = p - vec2(uEye.x, -0.5 + uEye.y);
+    q.x = abs(q.x) - 0.5;
+    float hy = max(0.4 * uEye.z, 0.03);
+    float rect = sdRR(q, vec2(0.39, hy), min(0.13, hy));
+    float arc = sdArc(q + vec2(0.0, 0.15), vec2(0.906, 0.423), 0.28, 0.07);
+    return mix(rect, arc, uEye.w);
+}
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+void main() {
+    vec3 ro = vec3(0.0, CAM_Y, uD);
+    float pxk = FRAME_UNITS / (uS * uD);
+    vec3 os = uW2S * ro;
+    vec3 sqv = vec3(uSq.x, uSq.y, uSq.x);
+    vec3 ob = uBody * ((os - vec3(uWalkX, uHop, 0.0)) / sqv);
+    vec3 ohd = uHead * (ob - PIVOT) + PIVOT - HEAD_C;
+    float kq = min(uSq.x, uSq.y);
+    float v = 1.0 - gl_FragCoord.y / uRes.y;
+    vec3 bg = mix(uBgTop, uBgBot, 1.0 - pow(1.0 - v, uCurve));
+    vec3 acc = vec3(0.0);
+    float cnt = 0.0;
+    bool edge = false;
+    vec3 colC = bg, colO = bg;
+    bool hitC = false, haveO = false;
+    float idC = 0.0, tWarm = 0.0;
+    for (int s = 0; s < uSamples; s++) {
+        if (s > 0 && !edge) break;
+        float a = 0.4636 + float(s - 1) * 1.5708;
+        vec2 off = s == 0 ? vec2(0.0) : 0.395 * vec2(cos(a), sin(a));
+        vec2 fc = gl_FragCoord.xy + off - 0.5 * uRes - uOff;
+        vec2 q = fc / uS * FRAME_UNITS - vec2(0.0, ROLL_CY);
+        q = mat2(uRoll.x, uRoll.y, -uRoll.y, uRoll.x) * q + vec2(0.0, ROLL_CY);
+        vec3 rd = normalize(vec3(q, -uD));
+        float tf = rd.y < 0.0 ? -ro.y / rd.y : 1e9;
+        vec3 ds = uW2S * rd;
+        vec3 db = uBody * (ds / sqv);
+        vec2 span = vec2(1e9, -1e9);
+        span = spanWith(span, slab(ohd, uHead * db, vec3(0.0), HEAD_B + 0.02));
+        span = spanWith(span, slab(ob, db, BODY_C, BODY_B + 0.02));
+        bool hit = false;
+        float t = max(max(span.x, 0.0), tWarm);
+        float tEnd = min(span.y, tf);
+        float hitAt = s == 0 ? 0.25 : 0.4;
+        int steps = s == 0 ? 96 : 40;
+        float rmin = 1e9, near = 1e9, prevR = 1e9;
+        vec2 hitD = vec2(0.0, 1.0);
+        if (tEnd > t) {
+            float w = 1.4, lastD = 0.0, step = 0.0;
+            for (int i = 0; i < 96; i++) {
+                if (i >= steps) break;
+                vec2 dd = sceneD(uW2S * (ro + rd * t), true);
+                float d = dd.x * uScale;
+                bool fail = w > 1.0 && d + lastD < step;
+                if (fail) {
+                    step -= w * step;
+                    w = 1.0;
+                } else {
+                    float fp = pxk * t;
+                    if (d < hitAt * fp) { hit = true; hitD = vec2(d, dd.y); break; }
+                    float r = d / fp;
+                    if (s == 0 && r < 1.5 && rmin >= 1.5) tWarm = t;
+                    rmin = min(rmin, r);
+                    if (r > prevR) near = min(near, prevR);
+                    prevR = r;
+                    step = d * w;
+                }
+                lastD = d;
+                t += step;
+                if (t > tEnd) break;
+            }
+            if (s == 0 && hit && rmin >= 1.5) tWarm = t;
+        }
+        bool same = s > 0 && hit == hitC && (!hit || abs(hitD.y - idC) < 0.5);
+        vec3 col = same ? colC : colO;
+        if (s == 0 || (!same && !haveO)) {
+            col = bg;
+            vec3 n = vec3(0.0, 1.0, 0.0);
+            vec3 p = ro + rd * t;
+            vec3 pf = ro + rd * min(tf, 1e4);
+            float ao = 1.0;
+            float ndl = 0.0;
+            if (hit) {
+                n = calcN(p, hitD.x, max(pxk * t * 0.5, 0.0015 * uScale));
+                ao = calcAO(p, n) * skyVis(p, n);
+                ndl = dot(n, uSun);
+            }
+            bool wantSh = hit ? ndl > 0.03 : tf < 1e8;
+            float sh = wantSh ? softShadow(hit ? p + n * 0.01 * uScale : pf, uSun) : (hit ? 0.0 : 1.0);
+            if (hit) sh = mix(1.0, sh, uShDepth);
+            if (hit) {
+                float id = hitD.y;
+                vec3 alb = id > 1.5 ? uVisor : uClay;
+                vec2 sxz = normalize(uSun.xz + 1e-5);
+                float side = dot(n.xz, sxz);
+                vec3 lit = (uSky + uSkyUp * n.y + uSkySide * max(side, 0.0) + uSkyAway * max(-side, 0.0)) * ao
+                         + uSunCol * max(ndl, 0.0) * sh;
+                col = pow(max(alb * lit, 0.0), vec3(1.0 / 2.2));
+                if (id > 1.5 && id < 2.5) {
+                    vec3 ph = toHead(toBody(uW2S * p));
+                    float eD = eyeSD(ph.xy);
+                    float eW = 0.75 * pxk * t / (uScale * kq);
+                    float eye = 1.0 - smoothstep(-eW, eW, eD);
+                    float front = smoothstep(0.3, 0.5, ph.z);
+                    float halo = uGlow * exp(-max(eD, 0.0) * 7.0) * (1.0 - eye);
+                    col += uEyeCol * halo * 0.35 * front;
+                    col = mix(col, uEyeCol, eye * front);
+                }
+                if (s == 0) edge = near < 1.5 || dot(n, -rd) < 0.3;
+            } else {
+                if (tf < 1e8) {
+                    vec3 fs = uW2S * pf;
+                    vec3 m = clamp(fs, uBoxMin, uBoxMax);
+                    if (distance(fs.xz, m.xz) < 0.6) {
+                        float h = 0.3 * uScale;
+                        sh *= mix(0.55, 1.0, clamp(mapD(pf + vec3(0.0, h, 0.0)) / h, 0.0, 1.0));
+                    }
+                    col = mix(uShadowCol, bg, 1.0 - (1.0 - sh) * uShDepth);
+                }
+                if (s == 0) {
+                    if (tf <= span.y) rmin = min(rmin, mapD(pf) / (pxk * tf));
+                    edge = rmin < 1.5;
+                }
+            }
+            if (s == 0) {
+                colC = col;
+                hitC = hit;
+                idC = hitD.y;
+            } else {
+                colO = col;
+                haveO = true;
+            }
+        }
+        acc += col;
+        cnt += 1.0;
+    }
+    vec3 col = acc / cnt;
+    col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+    fragColor = vec4(col, 1.0);
+}
+`
+function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
     const sh = gl.createShader(type)
     if (!sh) return null
     gl.shaderSource(sh, src)
@@ -371,116 +561,219 @@ function compile(gl: WebGLRenderingContext, type: number, src: string): WebGLSha
     }
     return sh
 }
-type V3 = [number, number, number]
-function rotX(v: V3, a: number): V3 {
-    const c = Math.cos(a), s = Math.sin(a)
-    return [v[0], c * v[1] - s * v[2], s * v[1] + c * v[2]]
-}
-function rotY(v: V3, a: number): V3 {
-    const c = Math.cos(a), s = Math.sin(a)
-    return [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]]
-}
-const DEG = Math.PI / 180
-const FIT = 0.709
-const DPR_CAP = 2
-const CAPSULE_PX = 1600
 
-function __OriginkitBase_MarbleSprite({
-    face = DEFAULTS.face,
-    background = DEFAULTS.background,
+type M3 = Float32Array
+function rotX(a: number, o: M3): M3 {
+    const c = Math.cos(a), s = Math.sin(a)
+    o[0] = 1; o[1] = 0; o[2] = 0
+    o[3] = 0; o[4] = c; o[5] = -s
+    o[6] = 0; o[7] = s; o[8] = c
+    return o
+}
+function rotY(a: number, o: M3): M3 {
+    const c = Math.cos(a), s = Math.sin(a)
+    o[0] = c; o[1] = 0; o[2] = s
+    o[3] = 0; o[4] = 1; o[5] = 0
+    o[6] = -s; o[7] = 0; o[8] = c
+    return o
+}
+function rotZ(a: number, o: M3): M3 {
+    const c = Math.cos(a), s = Math.sin(a)
+    o[0] = c; o[1] = -s; o[2] = 0
+    o[3] = s; o[4] = c; o[5] = 0
+    o[6] = 0; o[7] = 0; o[8] = 1
+    return o
+}
+function mul3(a: M3, b: M3, out: M3) {
+    for (let r = 0; r < 3; r++)
+        for (let c = 0; c < 3; c++)
+            out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]
+}
+
+interface Spring {
+    x: number
+    v: number
+}
+function stepSpring(s: Spring, target: number, T: number, dt: number) {
+    const w = 5.8 / Math.max(T, 0.02)
+    let left = dt
+    while (left > 0) {
+        const h = Math.min(left, 0.004)
+        const a = w * w * (target - s.x) - 2 * w * s.v
+        s.v += a * h
+        s.x += s.v * h
+        left -= h
+    }
+}
+const springBusy = (s: Spring, target: number) =>
+    Math.abs(s.x - target) > 1e-4 || Math.abs(s.v) > 1e-3
+
+function makeRandom(seed: number) {
+    let a = seed >>> 0
+    return () => {
+        a = (a + 0x6d2b79f5) >>> 0
+        let t = a
+        t = Math.imul(t ^ (t >>> 15), t | 1)
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+function hopPose(h: number, height: number): { lift: number; squash: number; done: boolean } {
+    if (h < HOP_CROUCH) {
+        return { lift: 0, squash: 0.13 * Math.sin((Math.PI / 2) * (h / HOP_CROUCH)), done: false }
+    }
+    const a = h - HOP_CROUCH
+    if (a < HOP_AIR) {
+        const u = a / HOP_AIR
+        return { lift: 4 * height * u * (1 - u), squash: -0.09 * (1 - 2 * u) * (1 - 2 * u) + 0.13 * Math.max(0, 1 - a / 0.06), done: false }
+    }
+    return landPose(a - HOP_AIR)
+}
+function landPose(l: number): { lift: number; squash: number; done: boolean } {
+    if (l > LAND_S) return { lift: 0, squash: 0, done: true }
+    const env = Math.exp(-l * 7) * (1 - l / LAND_S)
+    return { lift: 0, squash: 0.16 * env * Math.cos(l * 19), done: false }
+}
+
+function __OriginkitBase_ClayRobot({
+    background = { top: "#909EA9", bottom: "#CCD0D3", shadow: "#2E4D6A", shadowDepth: 24 },
+    colors = { clay: "#F1F054", eyes: "#FFFFFF", visor: "#22225E" },
     scale = DEFAULTS.scale,
-    spriteColor = DEFAULTS.spriteColor,
-    frost = DEFAULTS.frost,
-    follow = DEFAULTS.follow,
-    reach = DEFAULTS.reach,
-    lean = DEFAULTS.lean,
+    placement = { x: 0, y: 0, tilt: 0, angle: 0 },
+    animate = DEFAULTS.animate,
+    delay = DEFAULTS.delay,
+    response = { hop: 6, track: "page", headTurn: 7, eyeTravel: 6, followSpeed: 6 },
+    walk = DEFAULTS.walk,
+    walkSpeed = DEFAULTS.walkSpeed,
+    wave = DEFAULTS.wave,
+    glance = DEFAULTS.glance,
     blink = DEFAULTS.blink,
-    float = DEFAULTS.float,
-    advanced,
+    advanced = {
+        eyeGlow: 0.6,
+        sunAngle: 90,
+        occlusion: 1,
+        skyStrength: 1,
+        sunStrength: 1,
+        sunElevation: 25,
+        gradientCurve: 1.3,
+        cameraDistance: 30,
+        shadowSoftness: 6,
+    },
     style,
-}: MarbleSpriteProps) {
+}: ClayRobotProps) {
+    const normalizedScale = scale > 70 ? Math.round(scale * 0.52) : scale
+    const bgc = { ...DEFAULT_BACKGROUND, ...background }
+    const col = { ...DEFAULT_COLORS, ...colors }
+    const place = { ...DEFAULT_PLACEMENT, ...placement }
+    const resp = { ...DEFAULT_RESPONSE, ...response }
+    const adv = { ...DEFAULT_ADVANCED, ...advanced }
     const hostRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const [failed, setFailed] = useState(false)
-
-    const props = {
-        face,
-        background,
-        scale,
-        spriteColor,
-        frost,
-        follow,
-        reach,
-        lean,
-        blink,
-        float,
-        adv: { ...DEFAULT_ADVANCED, ...advanced },
-    }
-    const propsRef = useRef(props)
-    propsRef.current = props
+    const live = { bgc, col, place, resp, adv, scale: normalizedScale, animate, delay, walk, walkSpeed, wave, glance, blink }
+    const propsRef = useRef(live)
+    propsRef.current = live
+    const wakeRef = useRef<() => void>(() => {})
+    const propKey = JSON.stringify(live)
+    useEffect(() => {
+        wakeRef.current()
+    }, [propKey])
     useEffect(() => {
         const host = hostRef.current
         const canvas = canvasRef.current
         if (!host || !canvas) return
         let disposed = false
         let raf = 0
-        let gl: WebGLRenderingContext | null = null
+        let gl: WebGL2RenderingContext | null = null
         let program: WebGLProgram | null = null
         let buffer: WebGLBuffer | null = null
-        let uni: Record<string, WebGLUniformLocation | null> = {}
+        let vao: WebGLVertexArrayObject | null = null
+        const uni: Record<string, WebGLUniformLocation | null> = {}
+        let timerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null
+        const queries: { q: WebGLQuery; level: number }[] = []
+        let layoutW = 1
+        let layoutH = 1
+        let shown = 1
+        let needResize = true
         let onScreen = true
         let pageVisible = true
         let reduceMotion = false
-        let cssW = Math.max(1, host.clientWidth)
-        let cssH = Math.max(1, host.clientHeight)
-        let dpr = 1
-        let quality = 1
-        const pointer = { x: 0, y: 0, u: 0.5, v: 0.5, active: false, down: false, moved: false, lastMove: -1e9 }
-        let rectDirty = true
-        let yaw = DEFAULT_ADVANCED.restX * DEG
-        let pitch = DEFAULT_ADVANCED.restY * DEG
-        let leanX = 0
-        let leanY = 0
-        let open = 1
-        let squint = 0
-        let nextBlink = 1.6
-        let blinkT = -1
-        let doubleBlink = false
+        let ptrX = 0
+        let ptrY = 0
+        let ptrNew = false
+        let ptrInFrame = false
+        let ptrInPage = false
+        let ptrSeen = false
+        let touchUntil = 0
+        let scrolled = false
+        let ptrU = 0.5
+        let ptrV = 0.5
+        const yaw: Spring = { x: 0, v: 0 }
+        const pitch: Spring = { x: 0, v: 0 }
+        const bodyYaw: Spring = { x: 0, v: 0 }
+        const eyeX: Spring = { x: 0, v: 0 }
+        const eyeY: Spring = { x: 0, v: 0 }
+        let tYaw = 0, tPitch = 0, tEyeX = 0, tEyeY = 0
         let clock = 0
-        let lastNow = 0
-        let lastDraw = -1e9
-        let drawnProps: unknown = null
-        let forceDraw = true
-        let frameMs = 16.7
-        let postDrawMs = 16.7
+        let hopAt = -1
+        let joyAt = -1
+        let blinkAt = -1
+        let nextBlink = 2.2
+        let nextGlance = 1.6
+        let glanceYaw = 0
+        let glancePitch = 0
+        let dropAt = -1
+        let dropDone = false
+        let walkX = 0
+        let walkV = 0
+        let walkGoal = 0
+        let gait = 0
+        let walkAmt = 0
+        let ptrFloorX = 0
+        let lastActive = -1e9
+        let wasActive = false
+        let waveAt = -1
+        let waveSide = 1
+        let greet = false
+        const rand = makeRandom(0x5eed)
+        const gaps = new Float64Array(15)
+        const sortBuf = new Float64Array(15)
+        let gapN = 0
+        let lastTick = 0
+        let lastDraw = 0
+        let every = 1
+        let ticksSince = 0
+        let dirty = true
+        let wasBusy = false
+        let level = 0
         let slowFor = 0
-        let fastFor = 0
-        let justDrew = false
-        const rot = new Float32Array(9)
-        const colorCache = new Map<string, [number, number, number]>()
-        const linC = (css: string) => {
-            let c = colorCache.get(css)
-            if (!c) {
-                if (colorCache.size > 32) colorCache.clear()
-                c = lin(css)
-                colorCache.set(css, c)
-            }
-            return c
-        }
+        let goodFor = 0
+        let climbedAt = -1
+        const banUntil = [0, 0, 0, 0]
+        let lateEma = 1
+        let gpuEma = 0
+        let drawn = 0
+        let rectCheck = 0
+        const mHead = new Float32Array(9)
+        const mBody = new Float32Array(9)
+        const mW2S = new Float32Array(9)
+        const tmp = new Float32Array(9)
+        const tA = new Float32Array(9)
+        const tB = new Float32Array(9)
         function init(): boolean {
-            const ctx = canvas!.getContext("webgl", {
+            const ctx = canvas!.getContext("webgl2", {
                 alpha: false,
                 antialias: false,
                 depth: false,
                 stencil: false,
                 powerPreference: "low-power",
-            }) as WebGLRenderingContext | null
+                preserveDrawingBuffer: false,
+            }) as WebGL2RenderingContext | null
             if (!ctx) return false
             gl = ctx
-            const hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT)
-            const prelude = "precision " + (hp && hp.precision > 0 ? "highp" : "mediump") + " float;\n"
             const vs = compile(gl, gl.VERTEX_SHADER, VERT)
-            const fs = compile(gl, gl.FRAGMENT_SHADER, prelude + FRAG)
+            const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG)
             if (!vs || !fs) return false
             const prog = gl.createProgram()
             if (!prog) return false
@@ -493,317 +786,576 @@ function __OriginkitBase_MarbleSprite({
             if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false
             program = prog
             gl.useProgram(prog)
+            vao = gl.createVertexArray()
+            gl.bindVertexArray(vao)
             buffer = gl.createBuffer()
             gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
             gl.enableVertexAttribArray(0)
             gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-            uni = {}
-            for (const n of [
-                "uCenter", "uRadius", "uSeamN", "uSeamD", "uRi", "uLip", "uBallC", "uBallR", "uRot",
-                "uEye", "uFace", "uBall", "uEyeCol", "uBg", "uFrost", "uGloss", "uGlow", "uGrain",
-                "uLight", "uDpr", "uTime",
-            ])
-                uni[n] = gl.getUniformLocation(prog, n)
-            forceDraw = true
+            const names = [
+                "uRes", "uS", "uOff", "uRoll", "uD", "uW2S", "uScale", "uHop", "uSq",
+                "uBody", "uHead", "uEye", "uBoxMin", "uBoxMax", "uSun", "uSunCol", "uSky",
+                "uSkyUp", "uSkySide", "uSkyAway", "uSoft", "uAO", "uBgTop", "uBgBot", "uCurve", "uShadowCol", "uShDepth", "uClay",
+                "uVisor", "uEyeCol", "uGlow", "uSamples", "uWalkX", "uFeet", "uArms", "uArmExt", "uBodyBox",
+            ]
+            for (const n of names) uni[n] = gl.getUniformLocation(prog, n)
+            timerExt = gl.getExtension("EXT_disjoint_timer_query_webgl2") as typeof timerExt
+            queries.length = 0
+            needResize = true
+            dirty = true
             return true
         }
-        function applySize(): boolean {
-            if (!gl) return false
-            const p = propsRef.current
-            const device = Math.min(window.devicePixelRatio || 1, DPR_CAP)
-            const diam = FIT * (Math.max(1, p.scale) / 100) * Math.min(cssW, cssH)
-            const budget = diam > 0 ? CAPSULE_PX / diam : device
-            dpr = Math.max(0.5, Math.min(device, budget) * quality)
-            const w = Math.max(1, Math.round(cssW * dpr))
-            const h = Math.max(1, Math.round(cssH * dpr))
-            if (canvas!.width === w && canvas!.height === h) return false
-            canvas!.width = w
-            canvas!.height = h
+        function applySize() {
+            if (!gl) return
+            const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP)
+            let k = dpr * Math.min(Math.max(shown, 1), 2)
+            const area = layoutW * layoutH * k * k
+            if (area > PIXEL_BUDGET) k *= Math.sqrt(PIXEL_BUDGET / area)
+            k *= LEVELS[level]
+            const w = Math.max(1, Math.round(layoutW * k))
+            const h = Math.max(1, Math.round(layoutH * k))
+            if (canvas!.width !== w || canvas!.height !== h) {
+                canvas!.width = w
+                canvas!.height = h
+            }
             gl.viewport(0, 0, w, h)
-            return true
+            needResize = false
         }
-        function step(dt: number, now: number): "active" | "idle" | "still" {
+        function measureShown() {
+            const r = host!.getBoundingClientRect()
+            if (layoutW > 0 && r.width > 0) {
+                const s = r.width / layoutW
+                if (Math.abs(s - shown) / shown > 0.05) {
+                    shown = s
+                    needResize = true
+                    dirty = true
+                }
+            }
+            return r
+        }
+        function aimAt(u: number, v: number) {
             const p = propsRef.current
-            const a = p.adv
-            const still = reduceMotion
-            clock += dt
-            const radius = FIT * (Math.max(1, p.scale) / 100) * Math.min(cssW, cssH) * 0.5
-            const fl = still ? 0 : p.float / 10
-            const cx = cssW * 0.5 + Math.sin(clock * 0.53) * fl * 0.035 * radius
-            const cy = cssH * 0.5 + Math.sin(clock * 0.8) * fl * 0.07 * radius
-            if (pointer.active && (pointer.moved || rectDirty)) {
-                const r = host!.getBoundingClientRect()
-                if (r.width > 0 && r.height > 0) {
-                    pointer.u = (pointer.x - r.left) / r.width
-                    pointer.v = (pointer.y - r.top) / r.height
-                }
-                pointer.moved = false
-                rectDirty = false
-            }
-            let tx = a.restX * DEG
-            let ty = a.restY * DEG
-            let lx = 0
-            let ly = 0
-            const following = p.follow !== "off" && pointer.active
-            if (following) {
-                const dx = (pointer.u * cssW - cx) / radius
-                const dy = -(pointer.v * cssH - cy) / radius
-                if (p.reach > 0) {
-                    const D = 16 / p.reach
-                    const lim = a.maxTurn * DEG
-                    tx = Math.max(-lim, Math.min(lim, Math.atan2(dx, D)))
-                    ty = Math.max(-lim, Math.min(lim, Math.atan2(dy, Math.hypot(dx, D))))
-                }
-                const k = (p.lean / 10) * 22 * DEG
-                lx = Math.max(-1, Math.min(1, dx / 2.5)) * k
-                ly = Math.max(-1, Math.min(1, dy / 2.5)) * k
-            } else if (!still) {
-                tx += Math.sin(clock * 0.37) * 6 * DEG * fl + Math.sin(clock * 0.91) * 2 * DEG * fl
-                ty += Math.sin(clock * 0.29 + 1.3) * 4 * DEG * fl
-            }
-            if (!still) {
-                lx += Math.sin(clock * 0.53) * 3 * DEG * fl
-                ly += Math.sin(clock * 0.41 + 0.7) * 2 * DEG * fl
-            }
-            const y0 = yaw, p0 = pitch, lx0 = leanX, ly0 = leanY
-            const k = 1 - Math.exp(-dt / Math.max(0.005, a.followMs / 1000))
-            yaw += (tx - yaw) * k
-            pitch += (ty - pitch) * k
-            const kl = 1 - Math.exp(-dt / 0.35)
-            leanX += (lx - leanX) * kl
-            leanY += (ly - leanY) * kl
-            const bd = Math.max(0.04, a.blinkMs / 1000)
-            if (!still && p.blink > 0) {
-                nextBlink -= dt
-                if (nextBlink <= 0 && blinkT < 0) {
-                    blinkT = 0
-                    const gap = (11 - p.blink) * (0.5 + Math.random())
-                    if (doubleBlink) doubleBlink = false
-                    else doubleBlink = Math.random() < 0.25
-                    nextBlink = doubleBlink ? bd + 0.12 : gap
-                }
-            }
-            let o = 1
-            if (blinkT >= 0) {
-                blinkT += dt
-                const u = blinkT / bd
-                o = u < 0.4 ? 1 - u / 0.4 : Math.min(1, (u - 0.4) / 0.6)
-                if (u >= 1) blinkT = -1
-            }
-            const sq = pointer.down ? 1 : 0
-            squint += (sq - squint) * (1 - Math.exp(-dt / 0.06))
-            open = Math.min(o, 1 - squint * 0.8)
-            const turn = Math.abs(yaw - y0) + Math.abs(pitch - p0) + Math.abs(leanX - lx0) + Math.abs(leanY - ly0)
-            const speed = (turn / Math.max(dt, 1e-3)) * radius
-            if (speed > 12 || blinkT >= 0 || Math.abs(sq - squint) > 1e-3 || now - pointer.lastMove < 300)
-                return "active"
-            const rest = (Math.abs(tx - yaw) + Math.abs(ty - pitch) + Math.abs(lx - leanX) + Math.abs(ly - leanY)) * radius
-            return fl > 0 || rest > 0.25 ? "idle" : "still"
+            const W = layoutW, H = layoutH
+            const S = Math.min(H, W / REF_ASPECT)
+            const ang = (p.place.angle * Math.PI) / 180
+            const fx = u * W - W / 2 - (p.place.x / 100) * W
+            const fy = H / 2 - v * H + (p.place.y / 100) * H
+            let qx = (fx / S) * FRAME_UNITS
+            let qy = (fy / S) * FRAME_UNITS - ROLL_CY
+            const c = Math.cos(ang), s = Math.sin(ang)
+            const rx = c * qx - s * qy
+            const ry = s * qx + c * qy + ROLL_CY
+            qx = rx
+            qy = ry
+            ptrFloorX = qx / (p.scale / 100)
+            const D = p.adv.cameraDistance
+            const len = Math.hypot(qx, qy, D)
+            const dx = qx / len, dy = qy / len, dz = -D / len
+            const tt = (LOOK_Z - D) / dz
+            let Tx = dx * tt, Ty = CAM_Y + dy * tt, Tz = D + dz * tt
+            const k = p.scale / 100
+            Tx /= k; Ty /= k; Tz /= k
+            const tl = (-p.place.tilt * Math.PI) / 180
+            const ct = Math.cos(tl), st = Math.sin(tl)
+            const sy = ct * Ty + st * Tz
+            const sz = -st * Ty + ct * Tz
+            const ox = Tx - walkX, oy = sy - HEAD_Y, oz = sz
+            const yawRaw = Math.atan2(ox, Math.max(oz, 0.5))
+            const pitchRaw = Math.atan2(oy, Math.hypot(ox, oz))
+            setAim(yawRaw, pitchRaw)
+        }
+        function setAim(yawRaw: number, pitchRaw: number) {
+            const p = propsRef.current
+            const maxYaw = (p.resp.headTurn / 10) * 0.87
+            const maxPitch = maxYaw * 0.55
+            tYaw = maxYaw > 0 ? maxYaw * Math.tanh(yawRaw / maxYaw) : 0
+            tPitch = maxPitch > 0 ? maxPitch * Math.tanh(pitchRaw / maxPitch) : 0
+            const et = p.resp.eyeTravel / 10
+            tEyeX = et * EYE_X * Math.tanh(yawRaw / 0.55)
+            const py = Math.tanh(pitchRaw / 0.4)
+            tEyeY = et * (py > 0 ? EYE_UP : EYE_DOWN) * py
+        }
+        function walkRange(out: number[]) {
+            const p = propsRef.current
+            const W = layoutW, H = layoutH
+            const S = Math.min(H, W / REF_ASPECT)
+            const k = p.scale / 100
+            const off = (p.place.x / 100) * W
+            const lo = (((-W / 2 - off) / S) * FRAME_UNITS) / k + WALK_MARGIN
+            const hi = (((W / 2 - off) / S) * FRAME_UNITS) / k - WALK_MARGIN
+            out[0] = lo > hi ? (lo + hi) / 2 : lo
+            out[1] = lo > hi ? (lo + hi) / 2 : hi
+        }
+        const range = [0, 0]
+        function startWave(side: number) {
+            const p = propsRef.current
+            if (!p.wave || reduceMotion || waveAt >= 0) return
+            waveAt = clock
+            waveSide = side >= 0 ? 1 : -1
+        }
+        function waveUp(w: number): number {
+            const ease = (x: number) => x * x * (3 - 2 * x)
+            if (w < WAVE_UP) return ease(w / WAVE_UP)
+            if (w < WAVE_UP + WAVE_HOLD) return 1
+            if (w < WAVE_UP + WAVE_HOLD + WAVE_DOWN) return 1 - ease((w - WAVE_UP - WAVE_HOLD) / WAVE_DOWN)
+            return 0
         }
         function draw() {
             if (!gl || !program) return
             const p = propsRef.current
-            const a = p.adv
-            const still = reduceMotion
-            const W = canvas!.width
-            const H = canvas!.height
-            const radius = FIT * (Math.max(1, p.scale) / 100) * Math.min(W, H) * 0.5
-            const fl = still ? 0 : p.float / 10
-            const cx = W * 0.5 + Math.sin(clock * 0.53) * fl * 0.035 * radius
-            const cy = H * 0.5 + Math.sin(clock * 0.8) * fl * 0.07 * radius
-            const cp = Math.cos(pitch)
-            const fx = Math.sin(yaw) * cp, fy = Math.sin(pitch), fz = Math.cos(yaw) * cp
-            const rl = Math.hypot(fz, fx) || 1
-            const rx = fz / rl, rz = -fx / rl
-            const ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx
-            const cr = Math.cos(a.roll * DEG), sr = Math.sin(a.roll * DEG)
-            rot[0] = rx * cr + ux * sr
-            rot[1] = uy * sr
-            rot[2] = rz * cr + uz * sr
-            rot[3] = ux * cr - rx * sr
-            rot[4] = uy * cr
-            rot[5] = uz * cr - rz * sr
-            rot[6] = fx
-            rot[7] = fy
-            rot[8] = fz
-            const sa = a.seamAngle * DEG
-            const st = a.seamTilt * DEG
-            let n: V3 = [Math.cos(sa) * Math.sin(st), Math.sin(sa) * Math.sin(st), Math.cos(st)]
-            n = rotY(n, leanX)
-            n = rotX(n, -leanY)
-            const ri = 1 - Math.max(0.01, Math.min(0.3, a.shell / 100))
-            const lip = Math.max(0.3, ri - Math.max(0, a.lip / 100))
-            const br = Math.max(0.1, Math.min(ri - 0.02, a.spriteSize / 100))
-            const by = still ? 0 : Math.sin(clock * 0.8 - 0.9) * fl * 0.045
-            gl.uniform2f(uni.uCenter, cx, H - cy)
-            gl.uniform1f(uni.uRadius, radius)
-            gl.uniform3f(uni.uSeamN, n[0], n[1], n[2])
-            gl.uniform1f(uni.uSeamD, a.seamOffset / 100)
-            gl.uniform1f(uni.uRi, ri)
-            gl.uniform1f(uni.uLip, lip)
-            gl.uniform3f(uni.uBallC, 0, by, 0)
-            gl.uniform1f(uni.uBallR, br)
-            gl.uniformMatrix3fv(uni.uRot, false, rot)
-            gl.uniform4f(
-                uni.uEye,
-                (a.eyeGap / 2) * DEG,
-                Math.max(0, (a.eyeLength - a.eyeWidth) / 2) * DEG,
-                (a.eyeWidth / 2) * DEG,
-                open
-            )
-            gl.uniform1f(uni.uFace, p.face === "eyes" ? 1 : 0)
-            const bc = linC(p.spriteColor)
-            const ec = linC(a.eyeColor)
-            const bg = linC(p.background)
-            gl.uniform3f(uni.uBall, bc[0], bc[1], bc[2])
-            gl.uniform3f(uni.uEyeCol, ec[0], ec[1], ec[2])
-            gl.uniform3f(uni.uBg, bg[0], bg[1], bg[2])
-            gl.uniform1f(uni.uFrost, Math.max(0, Math.min(2, p.frost / 5)))
-            gl.uniform1f(uni.uGloss, a.gloss / 100)
-            gl.uniform1f(uni.uGlow, a.glow / 100)
-            gl.uniform1f(uni.uGrain, a.grain / 100)
-            gl.uniform2f(uni.uLight, Math.cos(a.lightAngle * DEG), Math.sin(a.lightAngle * DEG))
-            gl.uniform1f(uni.uDpr, Math.max(dpr, 1))
-            gl.uniform1f(uni.uTime, still ? 0 : clock % 100)
-            gl.drawArrays(gl.TRIANGLES, 0, 3)
-        }
-        function adapt(ms: number) {
-            postDrawMs += (ms - postDrawMs) * 0.1
-            if (postDrawMs > 26) {
-                slowFor += ms
-                fastFor = 0
-            } else if (postDrawMs < 19) {
-                fastFor += ms
-                slowFor = 0
+            if (needResize) applySize()
+            const W = canvas!.width, H = canvas!.height
+            const bs = W / layoutW
+            const S = Math.min(layoutH, layoutW / REF_ASPECT) * bs
+            let lift = 0
+            let squash = 0
+            if (dropAt >= 0 && !dropDone) {
+                const d = clock - dropAt
+                if (d < 0) lift = DROP_FROM
+                else if (d < DROP_S) {
+                    const u = d / DROP_S
+                    lift = DROP_FROM * (1 - u * u)
+                    squash = -0.08 * u
+                } else {
+                    const lp = landPose(d - DROP_S)
+                    squash = lp.squash
+                    if (lp.done) dropDone = true
+                }
             }
-            if (slowFor > 600 && quality > 0.6) {
-                quality = Math.max(0.6, quality * 0.85)
+            const hopH = (p.resp.hop / 10) * 1.6
+            if (hopAt >= 0) {
+                const hp = hopPose(clock - hopAt, hopH)
+                lift += hp.lift
+                squash += hp.squash
+                if (hp.done) hopAt = -1
+            }
+            let joy = 0
+            if (joyAt >= 0) {
+                const j = clock - joyAt
+                joy = j < 0.08 ? j / 0.08 : j < JOY_S ? 1 : Math.max(0, 1 - (j - JOY_S) / 0.15)
+                if (j > JOY_S + 0.15) joyAt = -1
+            }
+            const gs = Math.sin(gait)
+            lift += walkAmt * BOB * Math.abs(gs)
+            const roll = -walkAmt * WADDLE * gs
+            const liftL = walkAmt * STEP_LIFT * Math.max(0, gs)
+            const liftR = walkAmt * STEP_LIFT * Math.max(0, -gs)
+            let armL = ARM_REST, armR = ARM_REST
+            let swingL = walkAmt * ARM_SWING * gs
+            let swingR = -swingL
+            let extL = 0, extR = 0
+            if (waveAt >= 0) {
+                const w = clock - waveAt
+                const up = waveUp(w)
+                const sway = WAVE_SWAY * up * up * Math.sin((w - WAVE_UP) * Math.PI * 2 * WAVE_HZ)
+                const raise = ARM_REST + (WAVE_RAISE - ARM_REST) * up + sway
+                if (waveSide > 0) {
+                    armR = raise
+                    swingR *= 1 - up
+                    extR = up
+                } else {
+                    armL = raise
+                    swingL *= 1 - up
+                    extL = up
+                }
+                joy = Math.max(joy, up)
+                if (w > WAVE_UP + WAVE_HOLD + WAVE_DOWN) waveAt = -1
+            }
+            let open = 1
+            if (blinkAt >= 0) {
+                const b = (clock - blinkAt) / BLINK_S
+                if (b >= 1) blinkAt = -1
+                else open = 1 - 0.94 * Math.sin(Math.PI * b)
+            }
+            if (dropAt >= 0 && !dropDone && clock - dropAt < DROP_S + 0.1) open = 0.12
+            const k = p.scale / 100
+            const tilt = (-p.place.tilt * Math.PI) / 180
+            rotX(tilt, mW2S)
+            for (let i = 0; i < 9; i++) mW2S[i] /= k
+            const hy = yaw.x - bodyYaw.x
+            mul3(rotY(hy, tA), rotX(-pitch.x, tB), tmp)
+            mul3(tmp, rotZ(HEAD_ROLL * hy, tA), mHead)
+            mul3(rotY(bodyYaw.x, tA), rotZ(roll, tB), mBody)
+            const az = (p.adv.sunAngle * Math.PI) / 180
+            const el = (p.adv.sunElevation * Math.PI) / 180
+            const sunX = Math.sin(az) * Math.cos(el)
+            const sunY = Math.sin(el)
+            const sunZ = Math.cos(az) * Math.cos(el)
+            const bgTop = toRGB(p.bgc.top, DEFAULT_BACKGROUND.top)
+            const bgBot = toRGB(p.bgc.bottom, DEFAULT_BACKGROUND.bottom)
+            const shc = toRGB(p.bgc.shadow, DEFAULT_BACKGROUND.shadow)
+            const clay = toRGB(p.col.clay, DEFAULT_COLORS.clay)
+            const visor = toRGB(p.col.visor, DEFAULT_COLORS.visor)
+            const eyes = toRGB(p.col.eyes, DEFAULT_COLORS.eyes)
+            const ss = p.adv.sunStrength
+            const sk = p.adv.skyStrength
+            const g = gl
+            g.useProgram(program)
+            g.uniform2f(uni.uRes, W, H)
+            g.uniform1f(uni.uS, S)
+            g.uniform2f(uni.uOff, (p.place.x / 100) * W, (-p.place.y / 100) * H)
+            const ang = (p.place.angle * Math.PI) / 180
+            g.uniform2f(uni.uRoll, Math.cos(ang), Math.sin(ang))
+            g.uniform1f(uni.uD, p.adv.cameraDistance)
+            g.uniformMatrix3fv(uni.uW2S, false, mW2S)
+            g.uniform1f(uni.uScale, k)
+            g.uniform1f(uni.uHop, lift)
+            const sq = Math.max(-0.3, Math.min(0.4, squash))
+            g.uniform2f(uni.uSq, 1 + sq * 0.5, 1 - sq)
+            g.uniformMatrix3fv(uni.uBody, false, mBody)
+            g.uniformMatrix3fv(uni.uHead, false, mHead)
+            g.uniform4f(uni.uEye, eyeX.x, eyeY.x, open, joy)
+            g.uniform3f(uni.uBoxMin, walkX - 3.25, -0.05, -2.7)
+            g.uniform3f(uni.uBoxMax, walkX + 3.25, 6.55 + lift + Math.max(0, -sq) * 6, 2.7)
+            g.uniform3f(uni.uSun, sunX, sunY, sunZ)
+            g.uniform3f(uni.uSunCol, SUN[0] * ss, SUN[1] * ss, SUN[2] * ss)
+            g.uniform3f(uni.uSky, SKY[0] * sk, SKY[1] * sk, SKY[2] * sk)
+            g.uniform3f(uni.uSkyUp, SKY_UP[0] * sk, SKY_UP[1] * sk, SKY_UP[2] * sk)
+            g.uniform3f(uni.uSkySide, SKY_SIDE[0] * sk, SKY_SIDE[1] * sk, SKY_SIDE[2] * sk)
+            g.uniform3f(uni.uSkyAway, SKY_AWAY[0] * sk, SKY_AWAY[1] * sk, SKY_AWAY[2] * sk)
+            g.uniform1f(uni.uSoft, p.adv.shadowSoftness)
+            g.uniform1f(uni.uAO, p.adv.occlusion)
+            g.uniform3f(uni.uBgTop, bgTop[0], bgTop[1], bgTop[2])
+            g.uniform3f(uni.uBgBot, bgBot[0], bgBot[1], bgBot[2])
+            g.uniform1f(uni.uCurve, p.adv.gradientCurve)
+            g.uniform3f(uni.uShadowCol, shc[0], shc[1], shc[2])
+            const shDepth = p.bgc.shadowDepth ?? DEFAULT_BACKGROUND.shadowDepth
+            g.uniform1f(uni.uShDepth, Math.max(0, Math.min(100, shDepth)) / 100)
+            g.uniform3f(uni.uClay, lin(clay[0]) / CLAY_LIN[0], lin(clay[1]) / CLAY_LIN[1], lin(clay[2]) / CLAY_LIN[2])
+            g.uniform3f(uni.uVisor, lin(visor[0]) / CLAY_LIN[0], lin(visor[1]) / CLAY_LIN[1], lin(visor[2]) / CLAY_LIN[2])
+            g.uniform3f(uni.uEyeCol, eyes[0], eyes[1], eyes[2])
+            g.uniform1f(uni.uGlow, p.adv.eyeGlow)
+            g.uniform1f(uni.uWalkX, walkX)
+            g.uniform2f(uni.uFeet, liftL, liftR)
+            g.uniform4f(uni.uArms, armL, swingL, armR, swingR)
+            g.uniform2f(uni.uArmExt, extL, extR)
+            if (extL + extR > 0) g.uniform4f(uni.uBodyBox, 1.48, 3.0, 1.55, 0.9)
+            else g.uniform4f(uni.uBodyBox, 1.05, 1.45, 1.12, 0.85)
+            g.uniform1i(uni.uSamples, 5)
+            let query: WebGLQuery | null = null
+            if (timerExt && queries.length < 4) {
+                query = g.createQuery()
+                if (query) g.beginQuery(timerExt.TIME_ELAPSED_EXT, query)
+            }
+            g.drawArrays(g.TRIANGLES, 0, 3)
+            if (query && timerExt) {
+                g.endQuery(timerExt.TIME_ELAPSED_EXT)
+                queries.push({ q: query, level })
+            }
+            drawn++
+        }
+        function pollTimer(): number {
+            if (!gl || !timerExt || !queries.length) return -1
+            const head = queries[0]
+            if (!gl.getQueryParameter(head.q, gl.QUERY_RESULT_AVAILABLE)) return -1
+            const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT)
+            const ns = gl.getQueryParameter(head.q, gl.QUERY_RESULT) as number
+            gl.deleteQuery(head.q)
+            queries.shift()
+            if (disjoint || head.level !== level) return -1
+            return ns / 1e6
+        }
+        function judge(frameMs: number, interval: number, dt: number) {
+            if (drawn < 30) return
+            const now = clock
+            const budget = Math.min(interval, 16.7)
+            const g = pollTimer()
+            if (g >= 0) gpuEma = gpuEma ? gpuEma * 0.85 + g * 0.15 : g
+            lateEma = lateEma * 0.85 + (frameMs / interval) * 0.15
+            const slow = timerExt && gpuEma > 0 ? gpuEma > 0.9 * budget : lateEma > 1.3
+            const good = timerExt && gpuEma > 0 ? gpuEma < 0.5 * budget : lateEma < 1.08
+            if (slow) {
+                slowFor += dt
+                goodFor = 0
+            } else if (good) {
+                goodFor += dt
                 slowFor = 0
-                postDrawMs = 16.7
-            } else if (fastFor > 4000 && quality < 1) {
-                quality = Math.min(1, quality / 0.85)
-                fastFor = 0
+            } else {
+                slowFor = 0
+                goodFor = 0
+            }
+            if (slowFor > 0.5 && level < LEVELS.length - 1) {
+                if (climbedAt >= 0 && now - climbedAt < 3) banUntil[level] = now + 30
+                level++
+                climbedAt = -1
+                slowFor = 0
+                needResize = true
+                gpuEma = 0
+            } else if (goodFor > 4 && level > 0 && now > banUntil[level - 1]) {
+                level--
+                climbedAt = now
+                goodFor = 0
+                needResize = true
+                gpuEma = 0
             }
         }
+        function wake() {
+            if (!dirty) ticksSince = every
+            dirty = true
+        }
+        wakeRef.current = wake
         function loop(now: number) {
             if (disposed) return
             raf = requestAnimationFrame(loop)
+            const tickGap = lastTick ? now - lastTick : 16.7
+            lastTick = now
             if (!onScreen || !pageVisible) {
-                lastNow = 0
+                lastDraw = 0
                 return
             }
-            const ms = lastNow ? now - lastNow : 0
-            lastNow = now
-            if (ms > 0) {
-                frameMs += (Math.min(ms, 100) - frameMs) * 0.1
-                if (justDrew) adapt(ms)
+            if (tickGap > 2 && tickGap < 100) {
+                gaps[gapN % 15] = tickGap
+                gapN++
             }
-            justDrew = false
-            const mode = step(Math.min(ms / 1000, 0.1), now)
+            const n = Math.min(gapN, 15)
+            let period = 16.7
+            if (n >= 5) {
+                for (let i = 0; i < n; i++) sortBuf[i] = gaps[i]
+                const sub = sortBuf.subarray(0, n).sort()
+                period = sub[n >> 1]
+            }
+            const x = 16.7 / period
+            if (x < every - 0.1 || x >= every + 1.1) every = Math.max(1, Math.floor(x + 0.1))
+            const gpuTicks = gpuEma > 0 ? Math.ceil((gpuEma * 1.1) / period) : 1
+            const pace = Math.max(every, gpuTicks)
+            ticksSince++
             const p = propsRef.current
-            const resized = applySize()
-            const changed = forceDraw || resized || p !== drawnProps
-            const interval = changed ? 1000 / 60 : mode === "active" ? 1000 / 60 : mode === "idle" ? 1000 / 30 : Infinity
-            if (now - lastDraw < interval - frameMs * 0.5) return
-            lastDraw = now
-            drawnProps = p
-            forceDraw = false
+            const dt = Math.min(tickGap / 1000, 0.05)
+            clock += dt
+            const rm = reduceMotion
+            if (dropAt < 0 && !dropDone) {
+                if (p.animate && !rm) {
+                    dropAt = clock + Math.max(0, p.delay)
+                    greet = true
+                } else dropDone = true
+            }
+            if (greet && dropDone) {
+                greet = false
+                startWave(ptrSeen ? ptrFloorX - walkX : 1)
+            }
+            const active =
+                p.resp.track === "frame" ? ptrInFrame || clock < touchUntil : ptrInPage || clock < touchUntil
+            if ((ptrNew || scrolled) && ptrSeen) {
+                const r = measureShown()
+                if (r.width > 0 && r.height > 0) {
+                    ptrU = (ptrX - r.left) / r.width
+                    ptrV = (ptrY - r.top) / r.height
+                }
+                ptrNew = false
+                scrolled = false
+            }
+            if (active && ptrSeen) {
+                aimAt(ptrU, ptrV)
+                nextGlance = clock + 2.5
+                if (!wasActive && clock - lastActive > 3 && dropDone) startWave(ptrFloorX - walkX)
+                lastActive = clock
+            } else if (p.glance > 0 && !rm) {
+                if (clock >= nextGlance) {
+                    const home = rand() < 0.3
+                    glanceYaw = home ? 0 : (rand() * 2 - 1) * 0.5
+                    glancePitch = home ? 0 : (rand() * 1.1 - 0.4) * 0.3
+                    nextGlance = clock + (1.4 + rand() * 2.6) * (10 / (4 + p.glance * 1.2))
+                }
+                setAim(glanceYaw, glancePitch)
+            } else {
+                setAim(0, 0)
+            }
+            wasActive = active && ptrSeen
+            if (p.walk && !rm && dropDone) {
+                walkRange(range)
+                let want = walkGoal
+                if (active && ptrSeen) want = ptrFloorX
+                else if (clock - lastActive > 4) want = 0
+                want = Math.min(range[1], Math.max(range[0], want))
+                const walking = Math.abs(walkV) > 0.05
+                if (waveAt >= 0) walkGoal = walkX
+                else if (walking || Math.abs(want - walkX) > WALK_START) walkGoal = want
+            } else {
+                walkGoal = 0
+                if (!p.walk || rm) {
+                    walkX = 0
+                    walkV = 0
+                    walkAmt = 0
+                }
+            }
+            const faceT = tYaw * BODY_SHARE + Math.sign(walkV) * WALK_TURN * walkAmt
+            if (p.blink && !rm) {
+                if (blinkAt < 0 && clock >= nextBlink) {
+                    blinkAt = clock
+                    nextBlink = clock + (rand() < 0.2 ? 0.28 : 2.2 + rand() * 3.6)
+                }
+            } else {
+                blinkAt = -1
+            }
+            const busy =
+                dirty ||
+                springBusy(yaw, tYaw) ||
+                springBusy(pitch, tPitch) ||
+                springBusy(bodyYaw, faceT) ||
+                Math.abs(walkGoal - walkX) > 1e-3 ||
+                Math.abs(walkV) > 1e-3 ||
+                walkAmt > 1e-3 ||
+                waveAt >= 0 ||
+                springBusy(eyeX, tEyeX) ||
+                springBusy(eyeY, tEyeY) ||
+                hopAt >= 0 ||
+                joyAt >= 0 ||
+                blinkAt >= 0 ||
+                (dropAt >= 0 && !dropDone)
+            if (!busy) {
+                wasBusy = false
+                lastDraw = 0
+                return
+            }
+            if (ticksSince < pace && wasBusy) return
+            ticksSince = 0
+            const sdt = lastDraw ? Math.min((now - lastDraw) / 1000, 0.05) : 1 / 60
+            const T = 0.5 - (p.resp.followSpeed / 10) * 0.42
+            if (rm) {
+                yaw.x = tYaw; pitch.x = tPitch; bodyYaw.x = faceT
+                eyeX.x = tEyeX; eyeY.x = tEyeY
+                yaw.v = pitch.v = bodyYaw.v = eyeX.v = eyeY.v = 0
+            } else {
+                stepSpring(yaw, tYaw, T, sdt)
+                stepSpring(pitch, tPitch, T, sdt)
+                stepSpring(bodyYaw, faceT, T * 1.7, sdt)
+                stepSpring(eyeX, tEyeX, T * 0.45, sdt)
+                stepSpring(eyeY, tEyeY, T * 0.45, sdt)
+            }
+            {
+                const vmax = 0.6 + p.walkSpeed * 0.25
+                let left = sdt
+                while (left > 0) {
+                    const h = Math.min(left, 0.004)
+                    const err = walkGoal - walkX
+                    const vd = Math.max(-vmax, Math.min(vmax, err * 2.5))
+                    walkV += (vd - walkV) * Math.min(1, h * 6)
+                    walkX += walkV * h
+                    gait += (Math.abs(walkV) * h * Math.PI) / STRIDE
+                    const amt = Math.min(1, Math.abs(walkV) / 0.35)
+                    walkAmt += (amt - walkAmt) * Math.min(1, h * 8)
+                    left -= h
+                }
+                if (Math.abs(walkGoal - walkX) < 0.01 && Math.abs(walkV) < 0.01 && walkAmt < 0.01) {
+                    walkX = walkGoal
+                    walkV = 0
+                    walkAmt = 0
+                }
+                gait %= Math.PI * 2
+            }
+            if (++rectCheck >= 30) {
+                rectCheck = 0
+                measureShown()
+            }
             draw()
-            justDrew = true
+            dirty = false
+            const interval = pace * period
+            if (lastDraw && wasBusy) judge(now - lastDraw, interval, sdt)
+            lastDraw = now
+            wasBusy = true
         }
         if (!init()) {
             setFailed(true)
             return
         }
-        const record = (e: PointerEvent) => {
-            pointer.x = e.clientX
-            pointer.y = e.clientY
-            pointer.moved = true
-            pointer.active = true
-            pointer.lastMove = performance.now()
-        }
-        const onRootMove = (e: PointerEvent) => {
-            if (propsRef.current.follow === "frame") record(e)
-        }
-        const onRootLeave = () => {
-            if (propsRef.current.follow === "frame") {
-                pointer.active = false
-                pointer.lastMove = performance.now()
-            }
-            pointer.down = false
-        }
-        const onWinMove = (e: PointerEvent) => {
-            if (propsRef.current.follow === "page") record(e)
-        }
-        const onWinOut = (e: PointerEvent) => {
-            if (!e.relatedTarget && propsRef.current.follow === "page") {
-                pointer.active = false
-                pointer.lastMove = performance.now()
-            }
-        }
-        const onDown = (e: PointerEvent) => {
-            record(e)
-            pointer.down = true
-        }
-        const onUp = (e: PointerEvent) => {
-            pointer.down = false
-            pointer.lastMove = performance.now()
-            if (e.pointerType === "touch") pointer.active = false
-        }
-        const onScroll = () => {
-            rectDirty = true
-        }
-        const passive: AddEventListenerOptions = { passive: true }
-        host.addEventListener("pointermove", onRootMove, passive)
-        host.addEventListener("pointerleave", onRootLeave, passive)
-        host.addEventListener("pointerdown", onDown, passive)
-        window.addEventListener("pointermove", onWinMove, passive)
-        window.addEventListener("pointerout", onWinOut, passive)
-        window.addEventListener("pointerup", onUp, passive)
-        window.addEventListener("pointercancel", onUp, passive)
-        window.addEventListener("scroll", onScroll, { passive: true, capture: true })
         const ro =
             typeof ResizeObserver !== "undefined"
                 ? new ResizeObserver((entries) => {
-                      const r = entries[entries.length - 1].contentRect
-                      cssW = Math.max(1, r.width)
-                      cssH = Math.max(1, r.height)
-                      rectDirty = true
-                      forceDraw = true
+                      const e = entries[0]
+                      if (!e) return
+                      layoutW = Math.max(1, e.contentRect.width)
+                      layoutH = Math.max(1, e.contentRect.height)
+                      measureShown()
+                      needResize = true
+                      wake()
                   })
                 : null
         if (ro) ro.observe(host)
+        layoutW = Math.max(1, host.clientWidth)
+        layoutH = Math.max(1, host.clientHeight)
         const io =
             typeof IntersectionObserver !== "undefined"
                 ? new IntersectionObserver(
-                      (en) => {
-                          onScreen = en.some((e) => e.isIntersecting)
-                          forceDraw = true
+                      (entries) => {
+                          const e = entries[entries.length - 1]
+                          onScreen = e.isIntersecting
+                          if (onScreen) wake()
                       },
-                      { rootMargin: "128px" }
+                      { rootMargin: "64px" }
                   )
                 : null
         if (io) io.observe(host)
         const onVisibility = () => {
             pageVisible = document.visibilityState !== "hidden"
-            forceDraw = true
+            if (pageVisible) wake()
         }
         document.addEventListener("visibilitychange", onVisibility)
         const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
         reduceMotion = mq.matches
-        const onMQ = (e: MediaQueryListEvent) => {
-            reduceMotion = e.matches
-            forceDraw = true
+        const onMQ = (ev: MediaQueryListEvent) => {
+            reduceMotion = ev.matches
+            wake()
         }
         mq.addEventListener("change", onMQ)
-        const onLost = (e: Event) => {
-            e.preventDefault()
+        const record = (e: PointerEvent) => {
+            if (e.clientX === ptrX && e.clientY === ptrY && ptrSeen) return
+            ptrX = e.clientX
+            ptrY = e.clientY
+            ptrSeen = true
+            ptrNew = true
+            if (e.pointerType === "touch") touchUntil = clock + 1.5
+        }
+        const onWinMove = (e: PointerEvent) => {
+            ptrInPage = true
+            record(e)
+        }
+        const onDocLeave = (e: MouseEvent) => {
+            if (!e.relatedTarget) ptrInPage = false
+        }
+        const onBlur = () => {
+            ptrInPage = false
+            ptrInFrame = false
+        }
+        const onEnter = (e: PointerEvent) => {
+            ptrInFrame = true
+            record(e)
+        }
+        const onLeave = () => {
+            ptrInFrame = false
+        }
+        const onDown = (e: PointerEvent) => {
+            ptrInFrame = true
+            ptrInPage = true
+            record(e)
+            if (e.pointerType === "touch") touchUntil = clock + 1.5
+            const p = propsRef.current
+            if (reduceMotion || p.resp.hop <= 0) return
+            if (dropAt >= 0 && !dropDone) return
+            const h = hopAt >= 0 ? clock - hopAt : 1e9
+            if (h > HOP_CROUCH + HOP_AIR) hopAt = clock
+            joyAt = clock
+        }
+        const onScroll = () => {
+            scrolled = true
+        }
+        window.addEventListener("pointermove", onWinMove, { passive: true })
+        document.addEventListener("mouseout", onDocLeave)
+        window.addEventListener("blur", onBlur)
+        window.addEventListener("scroll", onScroll, { passive: true, capture: true })
+        host.addEventListener("pointerenter", onEnter)
+        host.addEventListener("pointerleave", onLeave)
+        host.addEventListener("pointerdown", onDown)
+        const onLost = (ev: Event) => {
+            ev.preventDefault()
             cancelAnimationFrame(raf)
+            gl = null
+            program = null
         }
         const onRestored = () => {
             if (disposed) return
-            lastNow = 0
+            lastTick = 0
+            lastDraw = 0
             if (init()) raf = requestAnimationFrame(loop)
             else setFailed(true)
         }
@@ -812,53 +1364,55 @@ function __OriginkitBase_MarbleSprite({
         raf = requestAnimationFrame(loop)
         return () => {
             disposed = true
+            wakeRef.current = () => {}
             cancelAnimationFrame(raf)
-            host.removeEventListener("pointermove", onRootMove)
-            host.removeEventListener("pointerleave", onRootLeave)
-            host.removeEventListener("pointerdown", onDown)
-            window.removeEventListener("pointermove", onWinMove)
-            window.removeEventListener("pointerout", onWinOut)
-            window.removeEventListener("pointerup", onUp)
-            window.removeEventListener("pointercancel", onUp)
-            window.removeEventListener("scroll", onScroll, { capture: true })
             if (ro) ro.disconnect()
             if (io) io.disconnect()
             document.removeEventListener("visibilitychange", onVisibility)
             mq.removeEventListener("change", onMQ)
+            window.removeEventListener("pointermove", onWinMove)
+            document.removeEventListener("mouseout", onDocLeave)
+            window.removeEventListener("blur", onBlur)
+            window.removeEventListener("scroll", onScroll, { capture: true })
+            host.removeEventListener("pointerenter", onEnter)
+            host.removeEventListener("pointerleave", onLeave)
+            host.removeEventListener("pointerdown", onDown)
             canvas.removeEventListener("webglcontextlost", onLost)
             canvas.removeEventListener("webglcontextrestored", onRestored)
             if (gl) {
+                for (const q of queries) gl.deleteQuery(q.q)
                 if (buffer) gl.deleteBuffer(buffer)
+                if (vao) gl.deleteVertexArray(vao)
                 if (program) gl.deleteProgram(program)
-                const lose = gl.getExtension("WEBGL_lose_context")
-                if (lose) lose.loseContext()
             }
         }
     }, [])
-    const fallback: CSSProperties = failed
-        ? {
-              width: FIT * scale + "%",
-              aspectRatio: "1",
-              maxHeight: FIT * scale + "%",
-              margin: "auto",
-              borderRadius: "50%",
-              boxShadow: "inset 0 0 0 3px rgba(255,255,255,0.85), 0 0 12px rgba(255,255,255,0.25)",
-              background:
-                  "radial-gradient(circle at 50% 50%, " +
-                  spriteColor +
-                  " 0 58%, transparent 59.5%), linear-gradient(35deg, #e8ecf6 0 38%, rgba(255,255,255,0.06) 52%)",
-          }
-        : { display: "none" }
+    const curve = adv.gradientCurve
+    const stops = [0, 0.25, 0.5, 0.75, 1]
+        .map((v) => {
+            const a = toRGB(bgc.top, DEFAULT_BACKGROUND.top)
+            const b = toRGB(bgc.bottom, DEFAULT_BACKGROUND.bottom)
+            const f = 1 - Math.pow(1 - v, curve)
+            const c = a.map((x, i) => Math.round((x + (b[i] - x) * f) * 255))
+            return `rgb(${c[0]},${c[1]},${c[2]}) ${v * 100}%`
+        })
+        .join(", ")
     return (
         <div
             ref={hostRef}
+            role="img"
+            aria-label="A clay robot that turns to look at your cursor"
             style={{
                 position: "relative",
                 width: "100%",
                 height: "100%",
+                aspectRatio: `${REF_W} / ${REF_H}`,
                 overflow: "hidden",
-                display: "flex",
-                background,
+                background: `linear-gradient(180deg, ${stops})`,
+                touchAction: "pan-y",
+                cursor: resp.hop > 0 ? "pointer" : "default",
+                userSelect: "none",
+                WebkitTapHighlightColor: "transparent",
                 ...style,
             }}
         >
@@ -872,14 +1426,21 @@ function __OriginkitBase_MarbleSprite({
                     display: failed ? "none" : "block",
                 }}
             />
-            <div style={fallback} />
         </div>
     )
 }
 
-const __originkitPresetProps = {
-  "spriteColor": "#C5A925"
-};
-export default function MarbleSprite(props: MarbleSpriteProps) {
-  return <__OriginkitBase_MarbleSprite {...__originkitPresetProps} {...props} />;
+const __originkitPresetProps: ClayRobotProps = {
+    colors: {
+        clay: "#F1F054",
+        visor: "#22225E",
+        eyes: "#FFFFFF",
+    },
+    scale: 48,
+    walkSpeed: 3.3,
+    glance: 7,
+}
+
+export default function ClayRobot(props: ClayRobotProps) {
+    return <__OriginkitBase_ClayRobot {...__originkitPresetProps} {...props} />
 }
