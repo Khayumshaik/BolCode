@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 
-export const runtime = "nodejs";
-
 type HistoryTurn = {
   role: "user" | "assistant";
   content: string;

@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
+import ElevenLabsVoice, {
+  type ElevenLabsTranscript,
+  type ElevenLabsVoiceStatus,
+} from "./components/ElevenLabsVoice";
 import MarbleSprite from "./components/MarbleSprite";
 
 type LanguageId = "javascript" | "typescript" | "python" | "cpp" | "go";
@@ -373,9 +377,9 @@ const PROBLEMS: Problem[] = [
   },
 ];
 
-function makeWelcomeMessage(): ChatMessage {
+function makeWelcomeMessage(suffix: string | number = "init"): ChatMessage {
   return {
-    id: `welcome-${Date.now()}`,
+    id: `welcome-${suffix}`,
     role: "coach",
     text: "Hey, I’m here. Tell me how you’re thinking about the problem, or ask me for one hint to get started.",
     timestamp: "Welcome",
@@ -394,95 +398,40 @@ export default function DuckTraceStudioPage() {
     makeWelcomeMessage(),
   ]);
   const [textInput, setTextInput] = useState("");
-  const [liveTranscript, setLiveTranscript] = useState("");
-
-  const [inCall, setInCall] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
-  const [micStatus, setMicStatus] = useState<
-    "ready" | "listening" | "blocked" | "unsupported"
-  >("ready");
+  const [voiceStatus, setVoiceStatus] =
+    useState<ElevenLabsVoiceStatus>("idle");
   const [lastCoachSource, setLastCoachSource] = useState("Server configured");
 
   const currentProblem =
     PROBLEMS.find((problem) => problem.id === selectedProblemId) ??
     PROBLEMS[0];
 
-  const recognitionRef = useRef<any>(null);
-  const recognitionStartingRef = useRef(false);
   const diffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousCodeRef = useRef(code);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const pushToTalkHeldRef = useRef(false);
+  const welcomeCounterRef = useRef(0);
 
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [messages, liveTranscript, isThinking]);
+  }, [messages, isThinking]);
 
   useEffect(() => {
     return () => {
       if (diffTimerRef.current) {
         clearTimeout(diffTimerRef.current);
       }
-
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Recognition may already be stopped.
-      }
-
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
     };
   }, []);
-
-  const stopRobotSpeech = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
-  }, []);
-
-  const speakText = useCallback(
-    (text: string) => {
-      if (
-        !voiceOutputEnabled ||
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window)
-      ) {
-        setIsSpeaking(false);
-        return;
-      }
-
-      window.speechSynthesis.cancel();
-
-      const utterance = new SpeechSynthesisUtterance(
-        text.replace(/[`*_#]/g, "")
-      );
-      utterance.rate = 1.02;
-      utterance.pitch = 1;
-
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
-
-      window.speechSynthesis.speak(utterance);
-    },
-    [voiceOutputEnabled]
-  );
 
   const askCoach = useCallback(
     async (
       userUtterance: string,
-      triggerType: "voice" | "diff" | "prompt" = "voice",
+      triggerType: "voice" | "diff" | "prompt" = "prompt",
       overrideCode?: string,
-      overrideLine?: number
+      overrideLine?: number,
     ) => {
       const message = userUtterance.trim();
       if (!message) return;
@@ -496,7 +445,6 @@ export default function DuckTraceStudioPage() {
         content: item.text,
       }));
 
-      stopRobotSpeech();
       setIsThinking(true);
 
       if (triggerType !== "diff") {
@@ -546,9 +494,9 @@ export default function DuckTraceStudioPage() {
           ? String(data.source || "Offline guidance")
           : String(data.model || data.source || "Configured model");
       } catch (error) {
-        console.error("[DuckTrace coach]", error);
+        console.error("[DuckTrace text coach]", error);
         replyText =
-          "I couldn’t reach the coach just now. Please check the model connection and try again.";
+          "I couldn’t reach the text coach just now. Please check the model connection and try again.";
       }
 
       const responseMs = Math.round(performance.now() - startedAt);
@@ -567,18 +515,29 @@ export default function DuckTraceStudioPage() {
           timestamp: `${responseMs} ms`,
         },
       ]);
-
-      speakText(replyText);
     },
-    [
-      code,
-      cursorLine,
-      currentProblem,
-      language,
-      messages,
-      speakText,
-      stopRobotSpeech,
-    ]
+    [code, cursorLine, currentProblem, language, messages],
+  );
+
+  const handleVoiceTranscript = useCallback(
+    (transcript: ElevenLabsTranscript) => {
+      const text = transcript.text.trim();
+      if (!text) return;
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `elevenlabs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          role: transcript.role,
+          text,
+          lineRef: transcript.role === "user" ? `Ln ${cursorLine}` : undefined,
+          modelTag: transcript.role === "coach" ? "ElevenLabs agent" : undefined,
+          triggerType: "voice",
+          timestamp: "Voice",
+        },
+      ]);
+    },
+    [cursorLine],
   );
 
   const loadProblem = (problemId: string) => {
@@ -590,13 +549,13 @@ export default function DuckTraceStudioPage() {
       clearTimeout(diffTimerRef.current);
     }
 
+    welcomeCounterRef.current += 1;
     setSelectedProblemId(nextProblem.id);
     setCode(nextCode);
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
-    setMessages([makeWelcomeMessage()]);
-    setLiveTranscript("");
+    setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
   };
 
   const handleLanguageChange = (nextLanguage: LanguageId) => {
@@ -606,17 +565,18 @@ export default function DuckTraceStudioPage() {
       clearTimeout(diffTimerRef.current);
     }
 
+    welcomeCounterRef.current += 1;
     setLanguage(nextLanguage);
     setCode(nextCode);
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
-    setMessages([makeWelcomeMessage()]);
+    setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
   };
 
   const handleRandomChallenge = () => {
     const options = PROBLEMS.filter(
-      (problem) => problem.id !== selectedProblemId
+      (problem) => problem.id !== selectedProblemId,
     );
     const choices = options.length > 0 ? options : PROBLEMS;
     const nextProblem = choices[Math.floor(Math.random() * choices.length)];
@@ -657,7 +617,7 @@ export default function DuckTraceStudioPage() {
       clearTimeout(diffTimerRef.current);
     }
 
-    // Wait for a pause in typing before asking the coach to review the edit.
+    // The text coach reviews the edit after you pause typing.
     diffTimerRef.current = setTimeout(() => {
       if (!nextCode.trim()) return;
 
@@ -665,183 +625,10 @@ export default function DuckTraceStudioPage() {
         `I edited line ${changedLine}. Please react to that specific change, using the current code, and give me one useful next step.`,
         "diff",
         nextCode,
-        changedLine
+        changedLine,
       );
     }, 1400);
   };
-
-  const startListening = useCallback(() => {
-    if (typeof window === "undefined") return;
-
-    const SpeechRecognitionConstructor =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-
-    if (!SpeechRecognitionConstructor) {
-      setMicStatus("unsupported");
-      setInCall(false);
-      return;
-    }
-
-    if (recognitionStartingRef.current || recognitionRef.current) {
-      return;
-    }
-
-    stopRobotSpeech();
-
-    try {
-      const recognition = new SpeechRecognitionConstructor();
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.lang = "en-US";
-
-      recognitionStartingRef.current = true;
-
-      recognition.onstart = () => {
-        recognitionStartingRef.current = false;
-        setIsListening(true);
-        setMicStatus("listening");
-      };
-
-      recognition.onresult = (event: any) => {
-        let interim = "";
-        let finalText = "";
-
-        for (let index = event.resultIndex; index < event.results.length; index += 1) {
-          const result = event.results[index];
-          const transcript = result?.[0]?.transcript ?? "";
-
-          if (result.isFinal) {
-            finalText += transcript;
-          } else {
-            interim += transcript;
-          }
-        }
-
-        setLiveTranscript(finalText || interim);
-
-        if (finalText.trim()) {
-          setLiveTranscript("");
-          void askCoach(finalText.trim(), "voice");
-        }
-      };
-
-      recognition.onerror = (event: any) => {
-        if (
-          event?.error === "not-allowed" ||
-          event?.error === "service-not-allowed"
-        ) {
-          setMicStatus("blocked");
-          setInCall(false);
-        } else if (event?.error !== "aborted") {
-          setMicStatus("ready");
-        }
-      };
-
-      recognition.onend = () => {
-        recognitionStartingRef.current = false;
-        recognitionRef.current = null;
-        setIsListening(false);
-        setMicStatus((current) =>
-          current === "blocked" ? current : "ready"
-        );
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch (error) {
-      recognitionStartingRef.current = false;
-      recognitionRef.current = null;
-      console.error("[DuckTrace microphone]", error);
-      setMicStatus("ready");
-    }
-  }, [askCoach, stopRobotSpeech]);
-
-  const stopListening = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Recognition may already be stopped.
-    }
-  }, []);
-
-  // In call mode, listen again after the coach finishes responding.
-  useEffect(() => {
-    if (
-      !inCall ||
-      isListening ||
-      isThinking ||
-      isSpeaking ||
-      micStatus === "blocked" ||
-      micStatus === "unsupported"
-    ) {
-      return;
-    }
-
-    const timer = setTimeout(() => startListening(), 350);
-    return () => clearTimeout(timer);
-  }, [
-    inCall,
-    isListening,
-    isThinking,
-    isSpeaking,
-    micStatus,
-    startListening,
-  ]);
-
-  const toggleCall = () => {
-    if (inCall) {
-      setInCall(false);
-      stopListening();
-      stopRobotSpeech();
-      setLiveTranscript("");
-    } else {
-      setMicStatus("ready");
-      setInCall(true);
-    }
-  };
-
-  // Hold Space to talk when focus is not in an input or editor.
-  useEffect(() => {
-    const isTypingTarget = (target: EventTarget | null) => {
-      const element = target as HTMLElement | null;
-      return Boolean(
-        element?.closest(
-          "input, textarea, select, button, [contenteditable='true']"
-        )
-      );
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.code !== "Space" ||
-        event.repeat ||
-        isTypingTarget(event.target)
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      pushToTalkHeldRef.current = true;
-      startListening();
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.code !== "Space" || !pushToTalkHeldRef.current) return;
-
-      event.preventDefault();
-      pushToTalkHeldRef.current = false;
-      stopListening();
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-    };
-  }, [startListening, stopListening]);
 
   const handleSendText = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -850,19 +637,31 @@ export default function DuckTraceStudioPage() {
     if (!message || isThinking) return;
 
     setTextInput("");
-    void askCoach(message, "voice");
+    void askCoach(message, "prompt");
   };
 
   const codeLines = code.split("\n");
-  const voiceStatus = isThinking
-    ? "Thinking"
-    : isSpeaking
-      ? "Speaking"
-      : isListening
-        ? "Listening"
-        : inCall
-          ? "Voice session ready"
-          : "Ready";
+
+  const voiceStatusLabel = isThinking
+    ? "Text coach thinking"
+    : voiceStatus === "connecting"
+      ? "Connecting to ElevenLabs"
+      : voiceStatus === "live"
+        ? "ElevenLabs voice session active"
+        : voiceStatus === "ending"
+          ? "Ending voice session"
+          : voiceStatus === "error"
+            ? "ElevenLabs connection error"
+            : "Ready";
+
+  const statusDotClass =
+    isThinking || voiceStatus === "connecting"
+      ? "bg-amber-300 animate-pulse"
+      : voiceStatus === "live"
+        ? "bg-emerald-400 animate-pulse"
+        : voiceStatus === "error"
+          ? "bg-red-400"
+          : "bg-sky-400";
 
   return (
     <main className="min-h-screen bg-[#07090E] text-slate-100">
@@ -896,7 +695,7 @@ export default function DuckTraceStudioPage() {
             type="button"
             onClick={handleRandomChallenge}
             className="rounded-lg border border-[#F1F054]/30 bg-[#F1F054]/10 px-3 py-2 text-xs font-medium text-[#F1F054] transition hover:bg-[#F1F054]/15"
-            title="Choose a random challenge from the included challenge set"
+            title="Choose another problem from the included challenge set"
           >
             Surprise me
           </button>
@@ -920,22 +719,9 @@ export default function DuckTraceStudioPage() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden text-xs text-slate-400 md:inline">
-            Coach: {lastCoachSource}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              const nextValue = !voiceOutputEnabled;
-              setVoiceOutputEnabled(nextValue);
-              if (!nextValue) stopRobotSpeech();
-            }}
-            className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-slate-300 transition hover:bg-white/[0.08]"
-          >
-            Voice {voiceOutputEnabled ? "on" : "off"}
-          </button>
-        </div>
+        <span className="hidden text-xs text-slate-400 md:inline">
+          Text coach: {lastCoachSource}
+        </span>
       </header>
 
       <div className="grid min-h-[calc(100vh-61px)] grid-cols-1 xl:grid-cols-2">
@@ -970,7 +756,7 @@ export default function DuckTraceStudioPage() {
                   Last edit: Ln {lastEditLine}
                 </span>
               )}
-              <span>Edits are reviewed after you pause typing.</span>
+              <span>Edits are reviewed by the text coach after you pause.</span>
             </div>
           </div>
 
@@ -1011,7 +797,6 @@ export default function DuckTraceStudioPage() {
             </div>
 
             <textarea
-              ref={textareaRef}
               aria-label="Code editor"
               value={code}
               onChange={handleCodeChange}
@@ -1056,7 +841,7 @@ export default function DuckTraceStudioPage() {
           </section>
         </section>
 
-        {/* Robot, voice, and chat */}
+        {/* Robot, ElevenLabs voice, and chat */}
         <section className="flex min-h-[700px] min-w-0 flex-col bg-[#090C12]">
           <div className="relative h-[300px] shrink-0 overflow-hidden border-b border-white/10 sm:h-[340px]">
             <MarbleSprite
@@ -1081,17 +866,9 @@ export default function DuckTraceStudioPage() {
 
             <div className="absolute left-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-200">
               <span
-                className={`mr-2 inline-block h-2 w-2 rounded-full ${
-                  isThinking
-                    ? "bg-amber-300 animate-pulse"
-                    : isSpeaking
-                      ? "bg-[#F1F054] animate-pulse"
-                      : isListening
-                        ? "bg-emerald-400 animate-pulse"
-                        : "bg-sky-400"
-                }`}
+                className={`mr-2 inline-block h-2 w-2 rounded-full ${statusDotClass}`}
               />
-              {voiceStatus}
+              {voiceStatusLabel}
             </div>
 
             <div className="absolute right-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1.5 text-[10px] text-slate-300">
@@ -1100,40 +877,26 @@ export default function DuckTraceStudioPage() {
           </div>
 
           <div className="border-b border-white/10 bg-[#0C1018] p-3">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleCall}
-                className={`rounded-lg px-4 py-2.5 text-xs font-semibold transition ${
-                  inCall
-                    ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
-                    : "bg-[#F1F054] text-slate-950 hover:bg-[#f7f678]"
-                }`}
-              >
-                {inCall ? "End voice session" : "Start voice session"}
-              </button>
+            <div className="mb-3 flex flex-wrap items-center gap-3">
+              <ElevenLabsVoice
+                problemTitle={currentProblem.title}
+                problemPrompt={currentProblem.statement}
+                language={LANGUAGES[language].label}
+                code={code}
+                cursorLine={cursorLine}
+                onStatusChange={setVoiceStatus}
+                onTranscript={handleVoiceTranscript}
+              />
 
-              <button
-                type="button"
-                onPointerDown={startListening}
-                onPointerUp={stopListening}
-                onPointerCancel={stopListening}
-                onPointerLeave={stopListening}
-                className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-slate-300 transition hover:bg-white/[0.08]"
-                title="You can also hold Space when you are not typing"
-              >
-                Hold to talk · Space
-              </button>
+              <p className="max-w-xl text-[11px] leading-5 text-slate-400">
+                Voice uses your ElevenLabs agent. Microphone audio goes to
+                ElevenLabs; challenge and code are sent when the session starts.
+                Restart the session after changing them to refresh its context.
+              </p>
+            </div>
 
-              <span className="text-[11px] text-slate-400">
-                {micStatus === "listening"
-                  ? "Microphone listening"
-                  : micStatus === "blocked"
-                    ? "Microphone blocked · use the text box"
-                    : micStatus === "unsupported"
-                      ? "Browser speech input unavailable · use the text box"
-                      : "Microphone ready"}
-              </span>
+            <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Text coach shortcuts
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -1211,15 +974,9 @@ export default function DuckTraceStudioPage() {
               </article>
             ))}
 
-            {liveTranscript && (
-              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-sm text-emerald-200">
-                Heard: “{liveTranscript}”
-              </div>
-            )}
-
             {isThinking && (
               <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-400">
-                Thinking through your message and current code…
+                The text coach is responding to your message and current code…
               </div>
             )}
           </div>
@@ -1229,16 +986,13 @@ export default function DuckTraceStudioPage() {
             className="flex gap-2 border-t border-white/10 bg-[#0B0F17] p-3"
           >
             <label htmlFor="message-input" className="sr-only">
-              Message the coach
+              Message the text coach
             </label>
             <input
               id="message-input"
               value={textInput}
-              onChange={(event) => {
-                setTextInput(event.target.value);
-                if (isSpeaking) stopRobotSpeech();
-              }}
-              placeholder="Type a thought, or dictate with your voice-input tool…"
+              onChange={(event) => setTextInput(event.target.value)}
+              placeholder="Message the text coach…"
               className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111622] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#F1F054]/60"
             />
             <button
