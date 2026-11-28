@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// Keep these export names temporarily because app/page.tsx imports them.
 export type ElevenLabsVoiceStatus =
   | "idle"
   | "connecting"
@@ -32,11 +31,9 @@ type VoiceHistoryTurn = {
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const value: unknown = await response.json().catch(() => ({}));
-
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     return value as Record<string, unknown>;
   }
-
   return {};
 }
 
@@ -53,6 +50,16 @@ function errorMessage(reason: unknown): string {
   if (reason instanceof Error) return reason.message;
   if (typeof reason === "string") return reason;
   return "The voice turn could not be completed. Please try again.";
+}
+
+function speakWithBrowserFallback(text: string) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(
+    text.replace(/```[\s\S]*?```/g, "").replace(/[`*#_]/g, ""),
+  );
+  utterance.rate = 1.02;
+  window.speechSynthesis.speak(utterance);
 }
 
 export default function ElevenLabsVoice({
@@ -84,20 +91,15 @@ export default function ElevenLabsVoice({
   useEffect(() => {
     return () => {
       const recorder = recorderRef.current;
-
       if (recorder) {
         recorder.ondataavailable = null;
         recorder.onstop = null;
-
-        if (recorder.state !== "inactive") {
-          recorder.stop();
-        }
+        if (recorder.state !== "inactive") recorder.stop();
       }
-
       streamRef.current?.getTracks().forEach((track) => track.stop());
-
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
       }
     };
   }, []);
@@ -107,7 +109,6 @@ export default function ElevenLabsVoice({
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
     }
-
     setAudioUrl("");
   }
 
@@ -139,7 +140,6 @@ export default function ElevenLabsVoice({
       });
 
       const transcriptionData = await readJson(transcriptionResponse);
-
       if (!transcriptionResponse.ok) {
         throw new Error(
           responseError(
@@ -161,7 +161,6 @@ export default function ElevenLabsVoice({
       onTranscript?.({ role: "user", text: question });
 
       const previousHistory = historyRef.current.slice(-10);
-
       setPhase("Asking the DuckTrace coach…");
 
       const coachResponse = await fetch("/api/coach", {
@@ -179,11 +178,8 @@ export default function ElevenLabsVoice({
       });
 
       const coachData = await readJson(coachResponse);
-
       if (!coachResponse.ok) {
-        throw new Error(
-          responseError(coachData, "The coach request failed."),
-        );
+        throw new Error(responseError(coachData, "The coach request failed."));
       }
 
       const reply =
@@ -193,15 +189,13 @@ export default function ElevenLabsVoice({
         throw new Error("The coach returned an empty reply.");
       }
 
-      const completedTurn: VoiceHistoryTurn[] = [
+      historyRef.current = [
+        ...previousHistory,
         { role: "user", content: question },
         { role: "assistant", content: reply },
-      ];
-
-      historyRef.current = [...previousHistory, ...completedTurn].slice(-12);
+      ].slice(-12);
 
       onTranscript?.({ role: "coach", text: reply });
-
       setPhase("Preparing the spoken reply…");
 
       const speechResponse = await fetch("/api/voice/speak", {
@@ -211,29 +205,25 @@ export default function ElevenLabsVoice({
       });
 
       if (!speechResponse.ok) {
-        const speechError = await readJson(speechResponse);
-        throw new Error(
-          `The coach reply is in chat, but speech generation failed: ${responseError(
-            speechError,
-            "Cloudflare could not generate audio.",
-          )}`,
-        );
+        speakWithBrowserFallback(reply);
+        setPhase("Reply posted in chat (spoken via browser voice).");
+        setStatus("idle");
+        return;
       }
 
       const audioBlob = await speechResponse.blob();
-
       if (!audioBlob.size) {
-        throw new Error(
-          "The coach replied in chat, but Cloudflare returned empty audio.",
-        );
+        speakWithBrowserFallback(reply);
+        setPhase("Reply posted in chat (spoken via browser voice).");
+        setStatus("idle");
+        return;
       }
 
       clearPreviousAudio();
-
       const nextAudioUrl = URL.createObjectURL(audioBlob);
       audioUrlRef.current = nextAudioUrl;
       setAudioUrl(nextAudioUrl);
-      setPhase("Reply ready. Press Play to hear it.");
+      setPhase("Playing reply…");
       setStatus("idle");
     } catch (reason) {
       setError(errorMessage(reason));
@@ -247,6 +237,9 @@ export default function ElevenLabsVoice({
 
     setError("");
     clearPreviousAudio();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     setStatus("connecting");
     setPhase("Requesting microphone access…");
 
@@ -279,9 +272,7 @@ export default function ElevenLabsVoice({
       chunksRef.current = [];
 
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          chunksRef.current.push(event.data);
-        }
+        if (event.data.size > 0) chunksRef.current.push(event.data);
       };
 
       recorder.onstop = () => {
@@ -319,7 +310,6 @@ export default function ElevenLabsVoice({
 
   function stopRecording() {
     const recorder = recorderRef.current;
-
     if (!recorder || recorder.state === "inactive") return;
 
     setPhase("Sending your recording…");
@@ -364,8 +354,8 @@ export default function ElevenLabsVoice({
 
       {audioUrl && (
         <audio
+          autoPlay
           controls
-          preload="none"
           src={audioUrl}
           className="w-full max-w-sm"
         >

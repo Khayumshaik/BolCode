@@ -1,152 +1,63 @@
 import { NextResponse } from "next/server";
-
-const DEFAULT_STT_MODEL = "@cf/openai/whisper-large-v3-turbo";
-const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
-
-function readTranscript(payload: unknown): string {
-  if (typeof payload !== "object" || payload === null) {
-    return "";
-  }
-
-  const result = (payload as { result?: unknown }).result;
-
-  if (typeof result !== "object" || result === null) {
-    return "";
-  }
-
-  const resultObject = result as {
-    text?: unknown;
-    transcription?: unknown;
-  };
-
-  if (typeof resultObject.text === "string") {
-    return resultObject.text.trim();
-  }
-
-  if (typeof resultObject.transcription === "string") {
-    return resultObject.transcription.trim();
-  }
-
-  return "";
-}
+import { GoogleGenAI } from "@google/genai";
 
 export async function POST(request: Request) {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? "";
-  const apiToken =
-    process.env.CLOUDFLARE_API_TOKEN?.trim() ||
-    process.env.CLOUDFLARE_API_KEY?.trim() ||
-    "";
+  const rawKey = process.env.GEMINI_API_KEY ?? "";
+  const apiKey = rawKey.replace(/^["']|["']$/g, "").trim();
 
-  if (!accountId || !apiToken) {
+  if (!apiKey) {
     return NextResponse.json(
-      { error: "Cloudflare Workers AI is not configured on the server." },
+      { error: "GEMINI_API_KEY is missing in .env.local." },
       { status: 503 },
     );
   }
 
-  if (!/^[a-f0-9]{32}$/i.test(accountId)) {
-    return NextResponse.json(
-      { error: "The Cloudflare account ID is not valid." },
-      { status: 500 },
-    );
-  }
+  const formData = await request.formData().catch(() => null);
+  const audio = formData?.get("audio");
 
-  let formData: FormData;
-
-  try {
-    formData = await request.formData();
-  } catch {
+  if (!(audio instanceof File) || audio.size === 0) {
     return NextResponse.json(
-      { error: "Send the recording as multipart form data." },
+      { error: "The audio recording is missing or empty." },
       { status: 400 },
     );
   }
 
-  const audio = formData.get("audio");
+  const cleanMimeType = (audio.type || "audio/webm").split(";")[0].trim();
+  const base64Audio = Buffer.from(await audio.arrayBuffer()).toString("base64");
 
-  if (!(audio instanceof File)) {
-    return NextResponse.json(
-      { error: "The audio recording is missing." },
-      { status: 400 },
-    );
+  const ai = new GoogleGenAI({ apiKey });
+  const modelsToTry = ["gemini-3.8-flash", "gemini-2.5-flash"];
+  const errors: string[] = [];
+
+  for (const model of modelsToTry) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            inlineData: {
+              mimeType: cleanMimeType,
+              data: base64Audio,
+            },
+          },
+          "Transcribe this audio recording verbatim. Output only the spoken words, nothing else.",
+        ],
+      });
+
+      const text = (response.text || "").trim();
+      if (text) {
+        return NextResponse.json({ text, model });
+      }
+      errors.push(`${model}: returned empty text`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`${model}: ${msg}`);
+      console.error(`[voice/transcribe] ${model} failed:`, msg);
+    }
   }
 
-  if (audio.size === 0) {
-    return NextResponse.json(
-      { error: "The audio recording is empty." },
-      { status: 400 },
-    );
-  }
-
-  if (audio.size > MAX_AUDIO_BYTES) {
-    return NextResponse.json(
-      { error: "The recording is too large. Please record a shorter turn." },
-      { status: 413 },
-    );
-  }
-
-  const model =
-    process.env.CLOUDFLARE_STT_MODEL?.trim() || DEFAULT_STT_MODEL;
-
-  let response: Response;
-
-  try {const audioBytes = new Uint8Array(await audio.arrayBuffer());
-    response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-            audio: Array.from(audioBytes),
-            task: "transcribe",
-        }),
-        signal: AbortSignal.timeout(30_000),
-      },
-    );
-  } catch (error) {
-    console.error("[voice/transcribe] Cloudflare request failed:", error);
-    return NextResponse.json(
-      { error: "Could not reach Cloudflare transcription." },
-      { status: 502 },
-    );
-  }
-
-  let payload: unknown = null;
-
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (!response.ok) {
-    // Log the status only; do not log the audio or API token.
-    console.error(
-      "[voice/transcribe] Cloudflare returned status:",
-      response.status,
-    );
-    return NextResponse.json(
-      { error: `Cloudflare transcription failed (${response.status}).` },
-      { status: 502 },
-    );
-  }
-
-  const text = readTranscript(payload).slice(0, 3000);
-
-  if (!text) {
-    return NextResponse.json(
-      { error: "Cloudflare did not return any transcribed text." },
-      { status: 502 },
-    );
-  }
-
-  return NextResponse.json({
-    text,
-    model,
-    source: "cloudflare-workers-ai",
-  });
+  return NextResponse.json(
+    { error: `Gemini transcription failed (${cleanMimeType}) -> ${errors.join(" | ")}` },
+    { status: 502 },
+  );
 }
