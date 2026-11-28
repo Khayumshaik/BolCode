@@ -2,30 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
-import ElevenLabsVoice, {
-  type ElevenLabsTranscript,
-  type ElevenLabsVoiceStatus,
-} from "./components/ElevenLabsVoice";
 import MarbleSprite from "./components/MarbleSprite";
 
-type LanguageId = "python" | "c" | "java" | "cpp";
-type Difficulty = "Easy" | "Medium" | "Hard";
+type LanguageId = "javascript" | "typescript" | "python" | "cpp" | "go";
 type MessageRole = "coach" | "user";
 type TriggerType = "voice" | "diff" | "prompt" | "init";
-
-interface Example {
-  input: string;
-  output: string;
-}
 
 interface Problem {
   id: string;
   title: string;
-  difficulty: Difficulty;
+  difficulty: "Easy" | "Medium" | "Scenario";
   topic: string;
   statement: string;
   complexity: string;
-  examples: Example[];
   starter: Record<LanguageId, string>;
 }
 
@@ -39,224 +28,68 @@ interface ChatMessage {
   timestamp: string;
 }
 
-interface RunResult {
-  success: boolean;
-  stage?: "compile" | "run";
-  stdout: string;
-  stderr: string;
-  durationMs?: number;
-}
-
 const LANGUAGES: Record<LanguageId, { label: string; file: string }> = {
-  python: { label: "Python", file: "main.py" },
-  c: { label: "C", file: "main.c" },
-  java: { label: "Java", file: "Main.java" },
-  cpp: { label: "C++", file: "main.cpp" },
+  javascript: { label: "JavaScript", file: "solution.js" },
+  typescript: { label: "TypeScript", file: "solution.ts" },
+  python: { label: "Python", file: "solution.py" },
+  cpp: { label: "C++", file: "solution.cpp" },
+  go: { label: "Go", file: "solution.go" },
 };
 
 const PROBLEMS: Problem[] = [
   {
-    id: "two-sum",
-    title: "Two Sum",
-    difficulty: "Easy",
-    topic: "Arrays & Loops",
+    id: "scratchpad",
+    title: "Live Voice Scratchpad",
+    difficulty: "Scenario",
+    topic: "Interactive Scenario Mode",
     statement:
-      "Given an array of integers and a target, find the indices of the two distinct numbers that add up to the target.",
-    complexity: "Target: O(n) time · O(n) space",
-    examples: [
-      { input: "nums = [2, 7, 11, 15], target = 9", output: "0 1" },
-      { input: "nums = [3, 2, 4], target = 6", output: "1 2" },
-    ],
+      "Ask DuckTrace for any real-world coding scenario (operators, loops, conditions, arrays) or write and run code directly below.",
+    complexity: "Voice-first · Live V8 / Sandbox Execution",
     starter: {
-      python: `def two_sum(nums, target):
-    for i in range(len(nums)):
-        for j in range(len(nums)):
-            if nums[i] + nums[j] == target:
-                return [i, j]
-    return []
-
-print(two_sum([2, 7, 11, 15], 9))
-print(two_sum([3, 2, 4], 6))`,
-      c: `#include <stdio.h>
-
-void twoSum(int nums[], int n, int target) {
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-            if (nums[i] + nums[j] == target) {
-                printf("%d %d\\n", i, j);
-                return;
-            }
-        }
-    }
-}
-
-int main() {
-    int nums[] = {3, 2, 4};
-    twoSum(nums, 3, 6);
-    return 0;
-}`,
-      java: `public class Main {
-    public static int[] twoSum(int[] nums, int target) {
-        for (int i = 0; i < nums.length; i++) {
-            for (int j = 0; j < nums.length; j++) {
-                if (nums[i] + nums[j] == target) {
-                    return new int[]{i, j};
-                }
-            }
-        }
-        return new int[]{};
-    }
-
-    public static void main(String[] args) {
-        int[] ans = twoSum(new int[]{3, 2, 4}, 6);
-        System.out.println(ans[0] + " " + ans[1]);
-    }
-}`,
-      cpp: `#include <iostream>
-#include <vector>
-using namespace std;
-
-vector<int> twoSum(vector<int>& nums, int target) {
-    for (int i = 0; i < (int)nums.size(); i++) {
-        for (int j = 0; j < (int)nums.size(); j++) {
-            if (nums[i] + nums[j] == target) {
-                return {i, j};
-            }
-        }
-    }
-    return {};
-}
-
-int main() {
-    vector<int> nums = {3, 2, 4};
-    vector<int> ans = twoSum(nums, 6);
-    if (ans.size() == 2) cout << ans[0] << " " << ans[1] << endl;
-    return 0;
-}`,
-    },
-  },
-  {
-    id: "valid-parentheses",
-    title: "Valid Parentheses",
-    difficulty: "Easy",
-    topic: "Stacks",
-    statement:
-      "Given a string containing only '(', ')', '{', '}', '[' and ']', determine whether every opening bracket is closed in the correct order.",
-    complexity: "Target: O(n) time · O(n) space",
-    examples: [
-      { input: 's = "({[]})"', output: "true" },
-      { input: 's = "((("', output: "false" },
-    ],
-    starter: {
-      python: `def is_valid(s: str) -> bool:
-    stack = []
-    pairs = {")": "(", "}": "{", "]": "["}
-
-    for ch in s:
-        if ch not in pairs:
-            stack.append(ch)
-        elif not stack or stack.pop() != pairs[ch]:
-            return False
-
-    return True
-
-print(is_valid("({[]})"))
-print(is_valid("((("))`,
-      c: `#include <stdio.h>
-#include <stdbool.h>
-#include <string.h>
-
-bool isValid(const char* s) {
-    char stack[1000];
-    int top = -1;
-
-    for (int i = 0; s[i] != '\\0'; i++) {
-        char ch = s[i];
-        if (ch == '(' || ch == '{' || ch == '[') {
-            stack[++top] = ch;
-        } else {
-            if (top == -1) return false;
-            char open = stack[top--];
-            if ((ch == ')' && open != '(') ||
-                (ch == '}' && open != '{') ||
-                (ch == ']' && open != '[')) return false;
-        }
-    }
-    return true;
-}
-
-int main() {
-    printf("%s\\n", isValid("({[]})") ? "true" : "false");
-    printf("%s\\n", isValid("(((") ? "true" : "false");
-    return 0;
-}`,
-      java: `import java.util.Stack;
-
-public class Main {
-    public static boolean isValid(String s) {
-        Stack<Character> stack = new Stack<>();
-        for (char ch : s.toCharArray()) {
-            if (ch == '(' || ch == '{' || ch == '[') {
-                stack.push(ch);
-            } else {
-                if (stack.isEmpty()) return false;
-                char open = stack.pop();
-                if ((ch == ')' && open != '(') ||
-                    (ch == '}' && open != '{') ||
-                    (ch == ']' && open != '[')) return false;
-            }
-        }
-        return true;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(isValid("({[]})"));
-        System.out.println(isValid("((("));
-    }
-}`,
-      cpp: `#include <iostream>
-#include <stack>
-#include <string>
-using namespace std;
-
-bool isValid(string s) {
-    stack<char> st;
-    for (char ch : s) {
-        if (ch == '(' || ch == '{' || ch == '[') {
-            st.push(ch);
-        } else {
-            if (st.empty()) return false;
-            char open = st.top();
-            st.pop();
-            if ((ch == ')' && open != '(') ||
-                (ch == '}' && open != '{') ||
-                (ch == ']' && open != '[')) return false;
-        }
-    }
-    return true;
-}
-
-int main() {
-    cout << boolalpha << isValid("({[]})") << endl;
-    cout << boolalpha << isValid("(((") << endl;
-    return 0;
-}`,
+      javascript: `// Write code here or ask DuckTrace for a scenario\nfunction checkBalance(balance, amount) {\n  return balance >= amount;\n}\n\nconsole.log("Payment allowed:", checkBalance(500, 350));`,
+      typescript: `function checkBalance(balance: number, amount: number): boolean {\n  return balance >= amount;\n}\n\nconsole.log("Payment allowed:", checkBalance(500, 350));`,
+      python: `def check_balance(balance: int, amount: int) -> bool:\n    return balance >= amount\n\nprint("Payment allowed:", check_balance(500, 350))`,
+      cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n    int balance = 500, amount = 350;\n    cout << (balance >= amount ? "SUCCESS" : "FAILED") << endl;\n    return 0;\n}`,
+      go: `package main\nimport "fmt"\n\nfunc main() {\n    balance, amount := 500, 350\n    fmt.Println(balance >= amount)\n}`,
     },
   },
   {
     id: "max-subarray",
     title: "Maximum Subarray",
     difficulty: "Medium",
-    topic: "Dynamic Programming",
+    topic: "Dynamic programming",
     statement:
-      "Given an integer array, find a contiguous, non-empty subarray with the largest sum and return that sum (watch out for all-negative arrays!).",
+      "Given an integer array, find a contiguous, non-empty subarray with the largest sum and return that sum.",
     complexity: "Target: O(n) time · O(1) space",
-    examples: [
-      { input: "nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]", output: "6" },
-      { input: "nums = [-4, -2, -7]", output: "-2" },
-    ],
     starter: {
-      python: `def max_sub_array(nums):
+      javascript: `function maxSubArray(nums) {
+  let best = 0;
+  let current = 0;
+
+  for (const n of nums) {
+    current = Math.max(0, current + n);
+    best = Math.max(best, current);
+  }
+
+  return best;
+}
+
+console.log("Mixed:", maxSubArray([-2, 1, -3, 4, -1, 2, 1, -5, 4]));
+console.log("All negative:", maxSubArray([-4, -2, -7]));`,
+      typescript: `function maxSubArray(nums: number[]): number {
+  let best = 0;
+  let current = 0;
+
+  for (const n of nums) {
+    current = Math.max(0, current + n);
+    best = Math.max(best, current);
+  }
+
+  return best;
+}
+
+console.log("Mixed:", maxSubArray([-2, 1, -3, 4, -1, 2, 1, -5, 4]));`,
+      python: `def max_sub_array(nums: list[int]) -> int:
     best = 0
     current = 0
 
@@ -266,46 +99,8 @@ int main() {
 
     return best
 
-print(max_sub_array([-2, 1, -3, 4, -1, 2, 1, -5, 4]))
-print(max_sub_array([-4, -2, -7]))`,
-      c: `#include <stdio.h>
-
-int maxSubArray(int nums[], int n) {
-    int best = 0;
-    int current = 0;
-
-    for (int i = 0; i < n; i++) {
-        current = current + nums[i];
-        if (current < 0) current = 0;
-        if (current > best) best = current;
-    }
-    return best;
-}
-
-int main() {
-    int a[] = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
-    int b[] = {-4, -2, -7};
-    printf("%d\\n", maxSubArray(a, 9));
-    printf("%d\\n", maxSubArray(b, 3));
-    return 0;
-}`,
-      java: `public class Main {
-    public static int maxSubArray(int[] nums) {
-        int best = 0;
-        int current = 0;
-
-        for (int n : nums) {
-            current = Math.max(0, current + n);
-            best = Math.max(best, current);
-        }
-        return best;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(maxSubArray(new int[]{-2, 1, -3, 4, -1, 2, 1, -5, 4}));
-        System.out.println(maxSubArray(new int[]{-4, -2, -7}));
-    }
-}`,
+print("Mixed:", max_sub_array([-2, 1, -3, 4, -1, 2, 1, -5, 4]))
+print("All negative:", max_sub_array([-4, -2, -7]))`,
       cpp: `#include <iostream>
 #include <vector>
 #include <algorithm>
@@ -319,264 +114,426 @@ int maxSubArray(vector<int>& nums) {
         current = max(0, current + n);
         best = max(best, current);
     }
+
     return best;
 }
 
 int main() {
-    vector<int> a = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
-    vector<int> b = {-4, -2, -7};
-    cout << maxSubArray(a) << endl;
-    cout << maxSubArray(b) << endl;
+    vector<int> nums = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
+    cout << maxSubArray(nums) << endl;
     return 0;
+}`,
+      go: `package main
+import "fmt"
+
+func maxSubArray(nums []int) int {
+    best := 0
+    current := 0
+
+    for _, n := range nums {
+        current += n
+        if current < 0 {
+            current = 0
+        }
+        if current > best {
+            best = current
+        }
+    }
+
+    return best
+}
+
+func main() {
+    fmt.Println(maxSubArray([]int{-2, 1, -3, 4, -1, 2, 1, -5, 4}))
 }`,
     },
   },
   {
-    id: "merge-intervals",
-    title: "Merge Intervals",
-    difficulty: "Medium",
-    topic: "Sorting & Intervals",
+    id: "two-sum",
+    title: "Two Sum",
+    difficulty: "Easy",
+    topic: "Arrays and hash maps",
     statement:
-      "Given a collection of intervals, merge all overlapping intervals and print the resulting non-overlapping intervals.",
-    complexity: "Target: O(n log n) time · O(n) space",
-    examples: [
-      { input: "[[1,3], [2,6], [8,10]]", output: "[[1, 6], [8, 10]]" },
-      { input: "[[1,10], [2,5]]", output: "[[1, 10]]" },
-    ],
+      "Given an integer array and a target, return the indices of two distinct elements whose values add up to the target.",
+    complexity: "Target: O(n) time · O(n) space",
     starter: {
-      python: `def merge(intervals):
-    intervals.sort(key=lambda x: x[0])
-    result = [intervals[0]]
-
-    for current in intervals[1:]:
-        previous = result[-1]
-        if current[0] <= previous[1]:
-            previous[1] = current[1]
-        else:
-            result.append(current)
-
-    return result
-
-print(merge([[1, 3], [2, 6], [8, 10]]))
-print(merge([[1, 10], [2, 5]]))`,
-      c: `#include <stdio.h>
-
-typedef struct { int start, end; } Interval;
-
-int main() {
-    Interval arr[] = {{1, 10}, {2, 5}, {12, 15}};
-    int n = 3;
-    Interval res[3];
-    int count = 0;
-    res[0] = arr[0];
-
-    for (int i = 1; i < n; i++) {
-        if (arr[i].start <= res[count].end) {
-            res[count].end = arr[i].end;
-        } else {
-            res[++count] = arr[i];
-        }
+      javascript: `function twoSum(nums, target) {
+  for (let i = 0; i < nums.length; i++) {
+    for (let j = 0; j < nums.length; j++) {
+      if (nums[i] + nums[j] === target) {
+        return [i, j];
+      }
     }
+  }
 
-    for (int i = 0; i <= count; i++) {
-        printf("[%d, %d] ", res[i].start, res[i].end);
+  return [];
+}
+
+console.log(twoSum([2, 7, 11, 15], 9));`,
+      typescript: `function twoSum(nums: number[], target: number): number[] {
+  for (let i = 0; i < nums.length; i++) {
+    for (let j = 0; j < nums.length; j++) {
+      if (nums[i] + nums[j] === target) {
+        return [i, j];
+      }
     }
-    return 0;
-}`,
-      java: `import java.util.*;
+  }
 
-public class Main {
-    public static int[][] merge(int[][] intervals) {
-        Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));
-        List<int[]> result = new ArrayList<>();
-        result.add(intervals[0]);
+  return [];
+}
 
-        for (int i = 1; i < intervals.length; i++) {
-            int[] prev = result.get(result.size() - 1);
-            int[] curr = intervals[i];
-            if (curr[0] <= prev[1]) {
-                prev[1] = curr[1];
-            } else {
-                result.add(curr);
+console.log(twoSum([2, 7, 11, 15], 9));`,
+      python: `def two_sum(nums: list[int], target: int) -> list[int]:
+    for i in range(len(nums)):
+        for j in range(len(nums)):
+            if nums[i] + nums[j] == target:
+                return [i, j]
+
+    return []
+
+print(two_sum([2, 7, 11, 15], 9))`,
+      cpp: `#include <iostream>
+#include <vector>
+using namespace std;
+
+vector<int> twoSum(vector<int>& nums, int target) {
+    for (int i = 0; i < nums.size(); i++) {
+        for (int j = 0; j < nums.size(); j++) {
+            if (nums[i] + nums[j] == target) {
+                return {i, j};
             }
         }
-        return result.toArray(new int[0][]);
     }
 
-    public static void main(String[] args) {
-        System.out.println(Arrays.deepToString(merge(new int[][]{{1, 10}, {2, 5}})));
-    }
-}`,
-      cpp: `#include <iostream>
-#include <vector>
-#include <algorithm>
-using namespace std;
-
-vector<vector<int>> mergeIntervals(vector<vector<int>>& intervals) {
-    sort(intervals.begin(), intervals.end());
-    vector<vector<int>> result = {intervals[0]};
-
-    for (int i = 1; i < (int)intervals.size(); i++) {
-        if (intervals[i][0] <= result.back()[1]) {
-            result.back()[1] = intervals[i][1];
-        } else {
-            result.push_back(intervals[i]);
-        }
-    }
-    return result;
+    return {};
 }
 
 int main() {
-    vector<vector<int>> intervals = {{1, 10}, {2, 5}};
-    for (auto& iv : mergeIntervals(intervals)) {
-        cout << "[" << iv[0] << "," << iv[1] << "] ";
-    }
+    vector<int> nums = {2, 7, 11, 15};
+    auto res = twoSum(nums, 9);
+    cout << res[0] << ", " << res[1] << endl;
     return 0;
+}`,
+      go: `package main
+import "fmt"
+
+func twoSum(nums []int, target int) []int {
+    for i := 0; i < len(nums); i++ {
+        for j := 0; j < len(nums); j++ {
+            if nums[i]+nums[j] == target {
+                return []int{i, j}
+            }
+        }
+    }
+
+    return nil
+}
+
+func main() {
+    fmt.Println(twoSum([]int{2, 7, 11, 15}, 9))
 }`,
     },
   },
   {
-    id: "trapping-rain-water",
-    title: "Trapping Rain Water",
-    difficulty: "Hard",
-    topic: "Two Pointers",
+    id: "valid-parentheses",
+    title: "Valid Parentheses",
+    difficulty: "Easy",
+    topic: "Stacks",
     statement:
-      "Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining.",
-    complexity: "Target: O(n) time · O(1) space",
-    examples: [
-      { input: "height = [0,1,0,2,1,0,1,3,2,1,2,1]", output: "6" },
-      { input: "height = [4,2,0,3,2,5]", output: "9" },
-    ],
+      "Given a string containing only brackets, determine whether every opening bracket is correctly closed and nested.",
+    complexity: "Target: O(n) time · O(n) space",
     starter: {
-      python: `def trap(height: list[int]) -> int:
-    left, right = 0, len(height) - 1
-    left_max, right_max = 0, 0
-    water = 0
+      javascript: `function isValid(s) {
+  const stack = [];
+  const pairs = { ")": "(", "}": "{", "]": "[" };
 
-    while left < right:
-        # Hint: move the pointer with the smaller bar
-        left += 1
-
-    return water
-
-print(trap([0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]))`,
-      c: `#include <stdio.h>
-
-int trap(int* height, int n) {
-    int left = 0, right = n - 1;
-    int leftMax = 0, rightMax = 0, water = 0;
-
-    while (left < right) {
-        // Hint: compare height[left] and height[right]
-        left++;
+  for (const ch of s) {
+    if (!pairs[ch]) {
+      stack.push(ch);
+    } else if (stack.pop() !== pairs[ch]) {
+      return false;
     }
-    return water;
+  }
+
+  return true;
 }
 
-int main() {
-    int h[] = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
-    printf("%d\\n", trap(h, 12));
-    return 0;
-}`,
-      java: `public class Main {
-    public static int trap(int[] height) {
-        int left = 0, right = height.length - 1;
-        int leftMax = 0, rightMax = 0, water = 0;
+console.log(isValid("({[]})"), isValid("((("));`,
+      typescript: `function isValid(s: string): boolean {
+  const stack: string[] = [];
+  const pairs: Record<string, string> = {
+    ")": "(",
+    "}": "{",
+    "]": "[",
+  };
 
-        while (left < right) {
-            // Hint: compare height[left] and height[right]
-            left++;
-        }
-        return water;
+  for (const ch of s) {
+    if (!pairs[ch]) {
+      stack.push(ch);
+    } else if (stack.pop() !== pairs[ch]) {
+      return false;
     }
+  }
 
-    public static void main(String[] args) {
-        System.out.println(trap(new int[]{0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1}));
-    }
-}`,
+  return true;
+}
+
+console.log(isValid("({[]})"), isValid("((("));`,
+      python: `def is_valid(s: str) -> bool:
+    stack = []
+    pairs = {")": "(", "}": "{", "]": "["}
+
+    for ch in s:
+        if ch not in pairs:
+            stack.append(ch)
+        elif not stack or stack.pop() != pairs[ch]:
+            return False
+
+    return True
+
+print(is_valid("({[]})"), is_valid("((("))`,
       cpp: `#include <iostream>
 #include <vector>
+#include <string>
 using namespace std;
 
-int trap(vector<int>& height) {
-    int left = 0, right = (int)height.size() - 1;
-    int leftMax = 0, rightMax = 0, water = 0;
+bool isValid(string s) {
+    vector<char> stack;
 
-    while (left < right) {
-        // Hint: compare height[left] and height[right]
-        left++;
+    for (char ch : s) {
+        if (ch == '(' || ch == '{' || ch == '[') {
+            stack.push_back(ch);
+        } else if (!stack.empty()) {
+            stack.pop_back();
+        }
     }
-    return water;
+
+    return true;
 }
 
 int main() {
-    vector<int> h = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
-    cout << trap(h) << endl;
+    cout << isValid("({[]})") << endl;
     return 0;
+}`,
+      go: `package main
+import "fmt"
+
+func isValid(s string) bool {
+    stack := []rune{}
+
+    for _, ch := range s {
+        if ch == '(' || ch == '{' || ch == '[' {
+            stack = append(stack, ch)
+        }
+    }
+
+    return true
+}
+
+func main() {
+    fmt.Println(isValid("({[]})"))
 }`,
     },
   },
 ];
 
-function makeWelcomeMessage(suffix: string | number = "init"): ChatMessage {
+function makeWelcomeMessage(): ChatMessage {
   return {
-    id: `welcome-${suffix}`,
+    id: "welcome-initial",
     role: "coach",
-    text: "Hey, I’m here. Run the starter code, ask me a beginner question like “What’s a variable?”, or ask for one hint to get started.",
+    text: "Hey, I’m here. Ask me for a real-world scenario to practice, or tell me how you’re thinking about your code.",
     timestamp: "Welcome",
     triggerType: "init",
   };
 }
 
+function detectScenarioTopic(prompt: string): string | null {
+  const q = prompt.toLowerCase();
+  if (q.includes("operator")) return "Operators & Logic";
+  if (q.includes("loop") || q.includes("for ") || q.includes("while"))
+    return "Loops & Iteration";
+  if (q.includes("array") || q.includes("list")) return "Arrays & Lists";
+  if (q.includes("if") || q.includes("condition")) return "Conditionals";
+  if (q.includes("function")) return "Functions & Scope";
+  if (q.includes("variable") || q.includes("data type"))
+    return "Variables & Types";
+  return null;
+}
+
 export default function DuckTraceStudioPage() {
   const [selectedProblemId, setSelectedProblemId] = useState(PROBLEMS[0].id);
-  const [language, setLanguage] = useState<LanguageId>("python");
-  const [code, setCode] = useState(PROBLEMS[0].starter.python);
+  const [language, setLanguage] = useState<LanguageId>("javascript");
+  const [code, setCode] = useState(PROBLEMS[0].starter.javascript);
   const [cursorLine, setCursorLine] = useState(1);
   const [lastEditLine, setLastEditLine] = useState<number | null>(null);
 
+  // Dynamic banner state that adjusts to selected problem OR active voice scenario
+  const [bannerTopic, setBannerTopic] = useState(PROBLEMS[0].topic);
+  const [bannerTitle, setBannerTitle] = useState(PROBLEMS[0].title);
+  const [bannerStatement, setBannerStatement] = useState(PROBLEMS[0].statement);
+  const [bannerMeta, setBannerMeta] = useState(PROBLEMS[0].complexity);
+
+  // Terminal / Run output state
   const [isRunning, setIsRunning] = useState(false);
-  const [runResult, setRunResult] = useState<RunResult | null>(null);
+  const [terminalStdout, setTerminalStdout] = useState(
+    'Click "▶ Run" to execute your code and inspect output.'
+  );
+  const [terminalStderr, setTerminalStderr] = useState("");
+  const [terminalRuntime, setTerminalRuntime] = useState<string | null>(null);
+  const [terminalEngine, setTerminalEngine] = useState("V8 Sandbox");
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     makeWelcomeMessage(),
   ]);
   const [textInput, setTextInput] = useState("");
+  const [liveTranscript, setLiveTranscript] = useState("");
+
+  const [inCall, setInCall] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
-  const [voiceStatus, setVoiceStatus] =
-    useState<ElevenLabsVoiceStatus>("idle");
-  const [lastCoachSource, setLastCoachSource] = useState("Cloudflare AI");
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [micStatus, setMicStatus] = useState<
+    "ready" | "listening" | "blocked" | "unsupported"
+  >("ready");
+  const [lastCoachSource, setLastCoachSource] = useState("Server configured");
 
   const currentProblem =
     PROBLEMS.find((problem) => problem.id === selectedProblemId) ??
     PROBLEMS[0];
 
+  const recognitionRef = useRef<any>(null);
+  const recognitionStartingRef = useRef(false);
   const diffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousCodeRef = useRef(code);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const welcomeCounterRef = useRef(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pushToTalkHeldRef = useRef(false);
+  const msgSeqRef = useRef(1);
 
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [messages, isThinking]);
+  }, [messages, liveTranscript, isThinking]);
 
   useEffect(() => {
     return () => {
-      if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
+      if (diffTimerRef.current) {
+        clearTimeout(diffTimerRef.current);
+      }
+
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Recognition may already be stopped.
+      }
+
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
+
+  const stopRobotSpeech = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (
+        !voiceOutputEnabled ||
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window)
+      ) {
+        setIsSpeaking(false);
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+
+      const utterance = new SpeechSynthesisUtterance(
+        text.replace(/[`*_#]/g, "")
+      );
+      utterance.lang = "en-IN";
+      utterance.rate = 1.02;
+      utterance.pitch = 1;
+
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+
+      window.speechSynthesis.speak(utterance);
+    },
+    [voiceOutputEnabled]
+  );
+
+  const handleRunCode = useCallback(async () => {
+    if (!code.trim() || isRunning) return;
+    setIsRunning(true);
+    setTerminalStderr("");
+
+    try {
+      const response = await fetch("/api/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          language: LANGUAGES[language].label,
+          code,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || "Execution failed.");
+      }
+
+      setTerminalStdout(
+        typeof data.stdout === "string"
+          ? data.stdout
+          : "(Program finished with no output)"
+      );
+      setTerminalStderr(typeof data.stderr === "string" ? data.stderr : "");
+      setTerminalRuntime(
+        typeof data.runtimeMs === "number" ? `${data.runtimeMs} ms` : null
+      );
+      setTerminalEngine(
+        typeof data.engine === "string" ? data.engine : "Sandbox"
+      );
+    } catch (err) {
+      setTerminalStderr(
+        err instanceof Error ? err.message : "Failed to run code."
+      );
+    } finally {
+      setIsRunning(false);
+    }
+  }, [code, isRunning, language]);
 
   const askCoach = useCallback(
     async (
       userUtterance: string,
-      triggerType: "voice" | "diff" | "prompt" = "prompt",
+      triggerType: "voice" | "diff" | "prompt" = "voice",
       overrideCode?: string,
-      overrideLine?: number,
+      overrideLine?: number
     ) => {
       const message = userUtterance.trim();
       if (!message) return;
+
+      // Voice barge-in: saying "stop" cuts off robot speech immediately
+      if (/^(stop|wait|pause|quiet)$/i.test(message)) {
+        stopRobotSpeech();
+        return;
+      }
+
+      // Voice shortcut: saying "run" or "run code" executes the editor code
+      if (/^(run|run code|run my code|execute)$/i.test(message)) {
+        stopRobotSpeech();
+        void handleRunCode();
+        return;
+      }
 
       const activeCode = overrideCode ?? code;
       const activeLine = overrideLine ?? cursorLine;
@@ -587,13 +544,14 @@ export default function DuckTraceStudioPage() {
         content: item.text,
       }));
 
+      stopRobotSpeech();
       setIsThinking(true);
 
       if (triggerType !== "diff") {
         setMessages((previous) => [
           ...previous,
           {
-            id: `user-${Date.now()}`,
+            id: `user-${msgSeqRef.current++}`,
             role: "user",
             text: message,
             lineRef: `Ln ${activeLine}`,
@@ -616,8 +574,8 @@ export default function DuckTraceStudioPage() {
             code: activeCode,
             language: LANGUAGES[language].label,
             cursorLine: activeLine,
-            problemTitle: currentProblem.title,
-            problemPrompt: currentProblem.statement,
+            problemTitle: bannerTitle,
+            problemPrompt: bannerStatement,
           }),
         });
 
@@ -632,11 +590,22 @@ export default function DuckTraceStudioPage() {
         }
 
         replyText = data.reply.trim();
-        modelLabel = String(data.model || "Cloudflare AI");
+        modelLabel = data.fallback
+          ? String(data.source || "Offline guidance")
+          : String(data.model || data.source || "Configured model");
+
+        // Dynamically update the top banner to reflect the active scenario/topic
+        const detectedTopic = detectScenarioTopic(message);
+        if (detectedTopic && triggerType !== "diff") {
+          setBannerTopic(`Active Scenario · ${detectedTopic}`);
+          setBannerTitle(`${detectedTopic} Practice`);
+          setBannerStatement(replyText);
+          setBannerMeta(`Language: ${LANGUAGES[language].label} · Voice-first scenario`);
+        }
       } catch (error) {
-        console.error("[DuckTrace text coach]", error);
+        console.error("[DuckTrace coach]", error);
         replyText =
-          "I couldn’t reach the coach right now. Check your Cloudflare API credentials in .env.local and try again.";
+          "I couldn’t reach the coach just now. Please check the model connection and try again.";
       }
 
       const responseMs = Math.round(performance.now() - startedAt);
@@ -646,7 +615,7 @@ export default function DuckTraceStudioPage() {
       setMessages((previous) => [
         ...previous,
         {
-          id: `coach-${Date.now()}`,
+          id: `coach-${msgSeqRef.current++}`,
           role: "coach",
           text: replyText,
           lineRef: `Ln ${activeLine}`,
@@ -655,69 +624,20 @@ export default function DuckTraceStudioPage() {
           timestamp: `${responseMs} ms`,
         },
       ]);
+
+      speakText(replyText);
     },
-    [code, cursorLine, currentProblem, language, messages],
-  );
-
-  const handleRunCode = async () => {
-    if (isRunning) return;
-    setIsRunning(true);
-    setRunResult(null);
-
-    try {
-      const res = await fetch("/api/execute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language, code }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setRunResult({
-          success: false,
-          stdout: "",
-          stderr: data?.error || "Execution failed.",
-        });
-      } else {
-        setRunResult({
-          success: Boolean(data.success),
-          stage: data.stage,
-          stdout: data.stdout || "",
-          stderr: data.stderr || "",
-          durationMs: data.durationMs,
-        });
-      }
-    } catch {
-      setRunResult({
-        success: false,
-        stdout: "",
-        stderr: "Network error while executing code.",
-      });
-    } finally {
-      setIsRunning(false);
-    }
-  };
-
-  const handleVoiceTranscript = useCallback(
-    (transcript: ElevenLabsTranscript) => {
-      const text = transcript.text.trim();
-      if (!text) return;
-
-      setMessages((previous) => [
-        ...previous,
-        {
-          id: `voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          role: transcript.role,
-          text,
-          lineRef: transcript.role === "user" ? `Ln ${cursorLine}` : undefined,
-          modelTag: transcript.role === "coach" ? "Voice coach" : undefined,
-          triggerType: "voice",
-          timestamp: "Voice",
-        },
-      ]);
-    },
-    [cursorLine],
+    [
+      bannerStatement,
+      bannerTitle,
+      code,
+      cursorLine,
+      handleRunCode,
+      language,
+      messages,
+      speakText,
+      stopRobotSpeech,
+    ]
   );
 
   const loadProblem = (problemId: string) => {
@@ -725,40 +645,42 @@ export default function DuckTraceStudioPage() {
       PROBLEMS.find((problem) => problem.id === problemId) ?? PROBLEMS[0];
     const nextCode = nextProblem.starter[language];
 
-    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
+    if (diffTimerRef.current) {
+      clearTimeout(diffTimerRef.current);
+    }
 
-    welcomeCounterRef.current += 1;
     setSelectedProblemId(nextProblem.id);
+    setBannerTopic(nextProblem.topic);
+    setBannerTitle(nextProblem.title);
+    setBannerStatement(nextProblem.statement);
+    setBannerMeta(nextProblem.complexity);
     setCode(nextCode);
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
-    setRunResult(null);
-    setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
+    setTerminalStdout('Click "▶ Run" to execute your code and inspect output.');
+    setTerminalStderr("");
+    setTerminalRuntime(null);
+    setMessages([makeWelcomeMessage()]);
+    setLiveTranscript("");
   };
 
   const handleLanguageChange = (nextLanguage: LanguageId) => {
     const nextCode = currentProblem.starter[nextLanguage];
 
-    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
+    if (diffTimerRef.current) {
+      clearTimeout(diffTimerRef.current);
+    }
 
-    welcomeCounterRef.current += 1;
     setLanguage(nextLanguage);
     setCode(nextCode);
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
-    setRunResult(null);
-    setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
-  };
-
-  const handleRandomChallenge = () => {
-    const options = PROBLEMS.filter(
-      (problem) => problem.id !== selectedProblemId,
-    );
-    const choices = options.length > 0 ? options : PROBLEMS;
-    const nextProblem = choices[Math.floor(Math.random() * choices.length)];
-    loadProblem(nextProblem.id);
+    setTerminalStdout('Click "▶ Run" to execute your code and inspect output.');
+    setTerminalStderr("");
+    setTerminalRuntime(null);
+    setMessages([makeWelcomeMessage()]);
   };
 
   const updateCursorLine = (textarea: HTMLTextAreaElement) => {
@@ -791,7 +713,9 @@ export default function DuckTraceStudioPage() {
     previousCodeRef.current = nextCode;
     setLastEditLine(changedLine);
 
-    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
+    if (diffTimerRef.current) {
+      clearTimeout(diffTimerRef.current);
+    }
 
     diffTimerRef.current = setTimeout(() => {
       if (!nextCode.trim()) return;
@@ -800,70 +724,234 @@ export default function DuckTraceStudioPage() {
         `I edited line ${changedLine}. Please react to that specific change, using the current code, and give me one useful next step.`,
         "diff",
         nextCode,
-        changedLine,
+        changedLine
       );
-    }, 1800);
+    }, 1400);
   };
+
+  const startListening = useCallback(() => {
+    if (typeof window === "undefined") return;
+
+    const SpeechRecognitionConstructor =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionConstructor) {
+      setMicStatus("unsupported");
+      setInCall(false);
+      return;
+    }
+
+    if (recognitionStartingRef.current || recognitionRef.current) {
+      return;
+    }
+
+    stopRobotSpeech();
+
+    try {
+      const recognition = new SpeechRecognitionConstructor();
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = "en-IN";
+
+      recognitionStartingRef.current = true;
+
+      recognition.onstart = () => {
+        recognitionStartingRef.current = false;
+        setIsListening(true);
+        setMicStatus("listening");
+      };
+
+      recognition.onresult = (event: any) => {
+        let interim = "";
+        let finalText = "";
+
+        for (
+          let index = event.resultIndex;
+          index < event.results.length;
+          index += 1
+        ) {
+          const result = event.results[index];
+          const transcript = result?.[0]?.transcript ?? "";
+
+          if (result.isFinal) {
+            finalText += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+
+        const currentHeard = (finalText || interim).trim();
+        if (/\bstop\b/i.test(currentHeard) && currentHeard.split(/\s+/).length <= 2) {
+          stopRobotSpeech();
+          setLiveTranscript("");
+          return;
+        }
+
+        setLiveTranscript(finalText || interim);
+
+        if (finalText.trim()) {
+          setLiveTranscript("");
+          void askCoach(finalText.trim(), "voice");
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        if (
+          event?.error === "not-allowed" ||
+          event?.error === "service-not-allowed"
+        ) {
+          setMicStatus("blocked");
+          setInCall(false);
+        } else if (event?.error !== "aborted") {
+          setMicStatus("ready");
+        }
+      };
+
+      recognition.onend = () => {
+        recognitionStartingRef.current = false;
+        recognitionRef.current = null;
+        setIsListening(false);
+        setMicStatus((current) =>
+          current === "blocked" ? current : "ready"
+        );
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (error) {
+      recognitionStartingRef.current = false;
+      recognitionRef.current = null;
+      console.error("[DuckTrace microphone]", error);
+      setMicStatus("ready");
+    }
+  }, [askCoach, stopRobotSpeech]);
+
+  const stopListening = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Recognition may already be stopped.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      !inCall ||
+      isListening ||
+      isThinking ||
+      isSpeaking ||
+      micStatus === "blocked" ||
+      micStatus === "unsupported"
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => startListening(), 350);
+    return () => clearTimeout(timer);
+  }, [
+    inCall,
+    isListening,
+    isThinking,
+    isSpeaking,
+    micStatus,
+    startListening,
+  ]);
+
+  const toggleCall = () => {
+    if (inCall) {
+      setInCall(false);
+      stopListening();
+      stopRobotSpeech();
+      setLiveTranscript("");
+    } else {
+      setMicStatus("ready");
+      setInCall(true);
+    }
+  };
+
+  useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null;
+      return Boolean(
+        element?.closest(
+          "input, textarea, select, button, [contenteditable='true']"
+        )
+      );
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.code !== "Space" ||
+        event.repeat ||
+        isTypingTarget(event.target)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      pushToTalkHeldRef.current = true;
+      startListening();
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || !pushToTalkHeldRef.current) return;
+
+      event.preventDefault();
+      pushToTalkHeldRef.current = false;
+      stopListening();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, [startListening, stopListening]);
 
   const handleSendText = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
     const message = textInput.trim();
     if (!message || isThinking) return;
 
     setTextInput("");
-    void askCoach(message, "prompt");
+    void askCoach(message, "voice");
   };
 
   const codeLines = code.split("\n");
-
-  const difficultyBadgeClass =
-    currentProblem.difficulty === "Easy"
-      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-      : currentProblem.difficulty === "Medium"
-        ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
-        : "border-rose-400/30 bg-rose-400/10 text-rose-300";
-
-  const voiceStatusLabel = isThinking
-    ? "Text coach thinking"
-    : voiceStatus === "connecting"
-      ? "Starting microphone"
-      : voiceStatus === "live"
-        ? "Recording voice question"
-        : voiceStatus === "ending"
-          ? "Processing voice turn"
-          : voiceStatus === "error"
-            ? "Voice turn needs attention"
-            : "Ready";
-
-  const statusDotClass =
-    isThinking || voiceStatus === "connecting"
-      ? "bg-amber-300 animate-pulse"
-      : voiceStatus === "live"
-        ? "bg-emerald-400 animate-pulse"
-        : voiceStatus === "error"
-          ? "bg-red-400"
-          : "bg-sky-400";
+  const voiceStatus = isThinking
+    ? "Thinking"
+    : isSpeaking
+      ? "Speaking"
+      : isListening
+        ? "Listening"
+        : inCall
+          ? "Voice session ready"
+          : "Ready";
 
   return (
-    <main className="min-h-screen bg-[#07090E] text-slate-100">
-      <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#090C12]/95 px-4 py-3 backdrop-blur">
+    <main className="flex h-screen flex-col overflow-hidden bg-[#07090E] text-slate-100">
+      <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#090C12]/95 px-4 py-2.5 backdrop-blur">
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-[#F1F054] shadow-[0_0_12px_#F1F054]" />
           <span className="font-semibold tracking-tight">DuckTrace</span>
-          <span className="hidden rounded-full border border-white/10 px-2 py-1 text-[10px] text-slate-400 sm:inline">
-            Beginner-first coding studio
+          <span className="hidden rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-slate-400 sm:inline">
+            Socratic pair-programming
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="problem-select" className="sr-only">
-            Choose a challenge
+            Choose a mode or challenge
           </label>
           <select
             id="problem-select"
             value={selectedProblemId}
             onChange={(event) => loadProblem(event.target.value)}
-            className="max-w-[240px] rounded-lg border border-white/10 bg-[#111622] px-3 py-2 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
+            className="max-w-[230px] rounded-lg border border-white/10 bg-[#111622] px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
           >
             {PROBLEMS.map((problem) => (
               <option key={problem.id} value={problem.id}>
@@ -871,14 +959,6 @@ export default function DuckTraceStudioPage() {
               </option>
             ))}
           </select>
-
-          <button
-            type="button"
-            onClick={handleRandomChallenge}
-            className="rounded-lg border border-[#F1F054]/30 bg-[#F1F054]/10 px-3 py-2 text-xs font-medium text-[#F1F054] transition hover:bg-[#F1F054]/15"
-          >
-            Surprise me
-          </button>
 
           <label htmlFor="language-select" className="sr-only">
             Programming language
@@ -889,7 +969,7 @@ export default function DuckTraceStudioPage() {
             onChange={(event) =>
               handleLanguageChange(event.target.value as LanguageId)
             }
-            className="rounded-lg border border-white/10 bg-[#111622] px-3 py-2 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
+            className="rounded-lg border border-white/10 bg-[#111622] px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
           >
             {Object.entries(LANGUAGES).map(([id, item]) => (
               <option key={id} value={id}>
@@ -899,68 +979,67 @@ export default function DuckTraceStudioPage() {
           </select>
         </div>
 
-        <span className="hidden text-xs text-slate-400 md:inline">
-          Coach: {lastCoachSource}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="hidden text-xs text-slate-400 md:inline">
+            Coach: {lastCoachSource}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const nextValue = !voiceOutputEnabled;
+              setVoiceOutputEnabled(nextValue);
+              if (!nextValue) stopRobotSpeech();
+            }}
+            className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/[0.08]"
+          >
+            Voice {voiceOutputEnabled ? "on" : "off"}
+          </button>
+        </div>
       </header>
 
-      <div className="grid min-h-[calc(100vh-61px)] grid-cols-1 xl:grid-cols-2">
-        {/* Problem, editor, and live output */}
-        <section className="flex min-h-[700px] min-w-0 flex-col border-b border-white/10 xl:border-b-0 xl:border-r">
-          <div className="border-b border-white/10 bg-[#0B0F17] p-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300">
-                {currentProblem.topic}
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-2">
+        {/* LEFT: Dynamic Scenario Banner + Editor with Pinned Run Button + Terminal Output */}
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-white/10 xl:border-b-0 xl:border-r">
+          <div className="shrink-0 border-b border-white/10 bg-[#0B0F17] px-4 py-3">
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <span className="rounded-md border border-[#F1F054]/30 bg-[#F1F054]/10 px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#F1F054]">
+                {bannerTopic}
               </span>
-              <span
-                className={`rounded-md border px-2 py-1 text-[10px] font-medium ${difficultyBadgeClass}`}
-              >
-                {currentProblem.difficulty}
-              </span>
-              <span className="text-xs text-slate-500">
-                {currentProblem.complexity}
-              </span>
-            </div>
-
-            <h1 className="mb-2 text-lg font-semibold text-white">
-              {currentProblem.title}
-            </h1>
-            <p className="max-w-4xl text-sm leading-6 text-slate-300">
-              {currentProblem.statement}
-            </p>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-              <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1">
+              <span className="text-xs text-slate-500">{bannerMeta}</span>
+              <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] text-slate-400">
                 Cursor: Ln {cursorLine}
               </span>
               {lastEditLine !== null && (
-                <span className="rounded-full border border-[#F1F054]/20 bg-[#F1F054]/[0.06] px-2.5 py-1 text-[#F1F054]">
+                <span className="rounded-full border border-[#F1F054]/20 bg-[#F1F054]/[0.06] px-2 py-0.5 text-[10px] text-[#F1F054]">
                   Last edit: Ln {lastEditLine}
                 </span>
               )}
             </div>
+
+            <h1 className="text-base font-semibold text-white">{bannerTitle}</h1>
+            <p className="mt-1 line-clamp-2 max-w-4xl text-xs leading-5 text-slate-300">
+              {bannerStatement}
+            </p>
           </div>
 
-          {/* Editor Toolbar with Run Button */}
-          <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#0D121C] px-4 py-2">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#0D121C] px-4 py-2">
             <span className="font-mono text-xs text-slate-300">
               {LANGUAGES[language].file}
             </span>
-
             <button
               type="button"
               onClick={() => void handleRunCode()}
               disabled={isRunning}
-              className="rounded-md bg-emerald-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
+              className="rounded-lg bg-[#F1F054] px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-[#f7f678] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isRunning ? "Running…" : `▶ Run ${LANGUAGES[language].label}`}
+              {isRunning ? "Running…" : "▶ Run"}
             </button>
           </div>
 
-          <div className="flex min-h-[300px] flex-1 overflow-hidden bg-[#080B11] font-mono">
+          <div className="flex min-h-0 flex-1 overflow-hidden bg-[#080B11] font-mono">
             <div
               aria-hidden="true"
-              className="w-12 shrink-0 select-none border-r border-white/10 bg-[#0A0E16] py-4 pr-3 text-right text-xs leading-6"
+              className="w-12 shrink-0 select-none overflow-hidden border-r border-white/10 bg-[#0A0E16] py-3 pr-3 text-right text-xs leading-6"
             >
               {codeLines.map((_, index) => {
                 const line = index + 1;
@@ -985,6 +1064,7 @@ export default function DuckTraceStudioPage() {
             </div>
 
             <textarea
+              ref={textareaRef}
               aria-label="Code editor"
               value={code}
               onChange={handleCodeChange}
@@ -994,89 +1074,46 @@ export default function DuckTraceStudioPage() {
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
-              className="min-w-0 flex-1 resize-none bg-transparent p-4 font-mono text-xs leading-6 text-slate-100 outline-none sm:text-sm"
+              className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent p-3 font-mono text-xs leading-6 text-slate-100 outline-none sm:text-sm"
             />
           </div>
 
-          {/* Live Program Output Console */}
-          <section className="border-t border-white/10 bg-[#090D14] p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Program Output
-              </h2>
-              {runResult?.durationMs !== undefined && (
-                <span className="text-[11px] text-slate-500">
-                  Finished in {runResult.durationMs} ms
+          {/* Compact Terminal Output */}
+          <section className="flex h-36 shrink-0 flex-col border-t border-white/10 bg-[#0B0F17]">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-1.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Terminal Output
+                </h2>
+                <span className="text-[10px] text-slate-500">
+                  · {terminalEngine}
+                </span>
+              </div>
+              {terminalRuntime && (
+                <span className="font-mono text-[10px] text-emerald-400">
+                  {terminalRuntime}
                 </span>
               )}
             </div>
 
-            <div className="min-h-[84px] rounded-lg border border-white/10 bg-[#06080D] p-3 font-mono text-xs">
-              {isRunning ? (
-                <span className="text-slate-400">
-                  Compiling and running {LANGUAGES[language].file}…
-                </span>
-              ) : runResult ? (
-                <>
-                  {runResult.stdout && (
-                    <pre className="whitespace-pre-wrap text-emerald-300">
-                      {runResult.stdout}
-                    </pre>
-                  )}
-                  {runResult.stderr && (
-                    <pre className="mt-1 whitespace-pre-wrap text-rose-300">
-                      {runResult.stderr}
-                    </pre>
-                  )}
-                  {!runResult.stdout && !runResult.stderr && (
-                    <span className="text-slate-500">
-                      (Program exited with no output)
-                    </span>
-                  )}
-                </>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-[#080B11] px-4 py-2.5 font-mono text-xs">
+              {terminalStderr ? (
+                <pre className="whitespace-pre-wrap text-rose-400">
+                  {terminalStderr}
+                </pre>
               ) : (
-                <span className="text-slate-500">
-                  Click &ldquo;Run {LANGUAGES[language].label}&rdquo; above to execute your code.
-                </span>
+                <pre className="whitespace-pre-wrap text-slate-200">
+                  {terminalStdout}
+                </pre>
               )}
-            </div>
-          </section>
-
-          {/* Reference Examples */}
-          <section className="border-t border-white/10 bg-[#0B0F17] p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Expected Test Cases
-              </h2>
-              <span className="text-[10px] text-slate-500">
-                Compare against your output above
-              </span>
-            </div>
-
-            <div className="grid gap-2 sm:grid-cols-2">
-              {currentProblem.examples.map((example, index) => (
-                <div
-                  key={`${currentProblem.id}-example-${index}`}
-                  className="rounded-lg border border-white/10 bg-[#080B11] p-3"
-                >
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-slate-500">
-                    Case {index + 1}
-                  </div>
-                  <div className="break-words font-mono text-xs text-slate-300">
-                    Input: {example.input}
-                  </div>
-                  <div className="mt-1 break-words font-mono text-xs text-[#F1F054]">
-                    Expected: {example.output}
-                  </div>
-                </div>
-              ))}
             </div>
           </section>
         </section>
 
-        {/* Robot, Voice Coach, and Chat */}
-        <section className="flex min-h-[700px] min-w-0 flex-col bg-[#090C12]">
-          <div className="relative h-[280px] shrink-0 overflow-hidden border-b border-white/10 sm:h-[320px]">
+        {/* RIGHT: Pinned Robot + Voice Controls + Internally Scrollable Chat Box */}
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#090C12]">
+          <div className="relative h-[220px] shrink-0 overflow-hidden border-b border-white/10 sm:h-[250px]">
             <MarbleSprite
               colors={{
                 clay: "#F1F054",
@@ -1089,7 +1126,7 @@ export default function DuckTraceStudioPage() {
                 shadow: "#2E4D6A",
                 shadowDepth: 24,
               }}
-              scale={48}
+              scale={44}
               walkSpeed={3.3}
               glance={7}
               walk={true}
@@ -1097,60 +1134,83 @@ export default function DuckTraceStudioPage() {
               blink={true}
             />
 
-            <div className="absolute left-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-200">
+            <div className="absolute left-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1 text-xs text-slate-200">
               <span
-                className={`mr-2 inline-block h-2 w-2 rounded-full ${statusDotClass}`}
+                className={`mr-2 inline-block h-2 w-2 rounded-full ${
+                  isThinking
+                    ? "bg-amber-300 animate-pulse"
+                    : isSpeaking
+                      ? "bg-[#F1F054] animate-pulse"
+                      : isListening
+                        ? "bg-emerald-400 animate-pulse"
+                        : "bg-sky-400"
+                }`}
               />
-              {voiceStatusLabel}
+              {voiceStatus}
             </div>
 
-            <div className="absolute right-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1.5 text-[10px] text-slate-300">
+            <div className="absolute right-3 top-3 rounded-full border border-white/15 bg-slate-950/80 px-3 py-1 text-[10px] text-slate-300">
               Move cursor to interact · Click robot to hop
             </div>
           </div>
 
-          <div className="border-b border-white/10 bg-[#0C1018] p-3">
-            <div className="mb-3 flex flex-wrap items-center gap-3">
-              <ElevenLabsVoice
-                problemTitle={currentProblem.title}
-                problemPrompt={currentProblem.statement}
-                language={LANGUAGES[language].label}
-                code={code}
-                cursorLine={cursorLine}
-                onStatusChange={setVoiceStatus}
-                onTranscript={handleVoiceTranscript}
-              />
+          <div className="shrink-0 border-b border-white/10 bg-[#0C1018] p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleCall}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  inCall
+                    ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                    : "bg-[#F1F054] text-slate-950 hover:bg-[#f7f678]"
+                }`}
+              >
+                {inCall ? "End voice session" : "Start voice session"}
+              </button>
 
-              <p className="max-w-xl text-[11px] leading-5 text-slate-400">
-                Ask out loud or type below. Your current{" "}
-                {LANGUAGES[language].label} code and cursor line are sent
-                automatically so the tutor knows where you are stuck.
-              </p>
+              <button
+                type="button"
+                onPointerDown={startListening}
+                onPointerUp={stopListening}
+                onPointerCancel={stopListening}
+                onPointerLeave={stopListening}
+                className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-slate-300 transition hover:bg-white/[0.08]"
+                title="You can also hold Space when you are not typing"
+              >
+                Hold to talk · Space
+              </button>
+
+              <span className="text-[11px] text-slate-400">
+                {micStatus === "listening"
+                  ? "Microphone listening"
+                  : micStatus === "blocked"
+                    ? "Microphone blocked · use the text box"
+                    : micStatus === "unsupported"
+                      ? "Browser speech input unavailable · use the text box"
+                      : 'Say "stop" to interrupt'}
+              </span>
             </div>
 
-            <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              Quick tutor prompts
-            </div>
-
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {[
                 {
-                  label: "Help me start",
+                  label: "Scenario on operators",
                   prompt:
-                    "Help me get started with this problem. Give me one small hint, not the full solution.",
+                    "Give me a real-world scenario on operators to practice.",
                 },
                 {
-                  label: "Why is the starter buggy?",
+                  label: "Scenario on loops",
                   prompt:
-                    "There is a subtle bug in the starter code. Give me a hint about what input breaks it without rewriting the whole function.",
+                    "Give me a real-world scenario on loops to practice.",
                 },
                 {
                   label: `Review Ln ${cursorLine}`,
                   prompt: `Please review line ${cursorLine} in my current code and explain one thing I should check.`,
                 },
                 {
-                  label: "Explain the basics",
-                  prompt: `Explain the core ${LANGUAGES[language].label} syntax used in this file as if I am a complete beginner.`,
+                  label: "Explain in Hinglish",
+                  prompt:
+                    "Explain the current concept or scenario in simple Hinglish.",
                 },
               ].map((item) => (
                 <button
@@ -1158,7 +1218,7 @@ export default function DuckTraceStudioPage() {
                   type="button"
                   onClick={() => void askCoach(item.prompt, "prompt")}
                   disabled={isThinking}
-                  className="rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-slate-300 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {item.label}
                 </button>
@@ -1166,10 +1226,11 @@ export default function DuckTraceStudioPage() {
             </div>
           </div>
 
+          {/* ONLY THIS CHAT BOX SCROLLS */}
           <div
             ref={chatScrollRef}
             aria-live="polite"
-            className="min-h-[240px] flex-1 space-y-3 overflow-y-auto p-4"
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
           >
             {messages.map((message) => (
               <article
@@ -1180,7 +1241,7 @@ export default function DuckTraceStudioPage() {
                     : "ml-6 border-[#F1F054]/25 bg-[#F1F054]/[0.08]"
                 }`}
               >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
                   <span className="font-semibold uppercase tracking-wider text-slate-300">
                     {message.role === "coach" ? "DuckTrace coach" : "You"}
                     {message.modelTag && (
@@ -1206,31 +1267,40 @@ export default function DuckTraceStudioPage() {
               </article>
             ))}
 
+            {liveTranscript && (
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-sm text-emerald-200">
+                Heard: “{liveTranscript}”
+              </div>
+            )}
+
             {isThinking && (
               <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-400">
-                DuckTrace is reviewing your code and question…
+                Thinking through your message and current code…
               </div>
             )}
           </div>
 
           <form
             onSubmit={handleSendText}
-            className="flex gap-2 border-t border-white/10 bg-[#0B0F17] p-3"
+            className="flex shrink-0 gap-2 border-t border-white/10 bg-[#0B0F17] p-3"
           >
             <label htmlFor="message-input" className="sr-only">
-              Message the text coach
+              Message the coach
             </label>
             <input
               id="message-input"
               value={textInput}
-              onChange={(event) => setTextInput(event.target.value)}
-              placeholder="Ask anything — e.g. 'What is a variable?' or 'Why did my loop fail?'"
-              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111622] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#F1F054]/60"
+              onChange={(event) => {
+                setTextInput(event.target.value);
+                if (isSpeaking) stopRobotSpeech();
+              }}
+              placeholder="Type a thought, or dictate with your voice-input tool…"
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111622] px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#F1F054]/60"
             />
             <button
               type="submit"
               disabled={!textInput.trim() || isThinking}
-              className="rounded-lg bg-[#F1F054] px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-[#f7f678] disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-[#F1F054] px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-[#f7f678] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Send
             </button>

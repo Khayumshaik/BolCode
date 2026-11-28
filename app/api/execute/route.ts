@@ -1,104 +1,203 @@
+import vm from "node:vm";
 import { NextResponse } from "next/server";
 
-type SupportedLanguage = "python" | "c" | "java" | "cpp";
-
-const LANGUAGE_CONFIG: Record<
-  SupportedLanguage,
-  { runtime: string; fileName: string }
-> = {
-  python: { runtime: "python", fileName: "main.py" },
-  c: { runtime: "c", fileName: "main.c" },
-  java: { runtime: "java", fileName: "Main.java" },
-  cpp: { runtime: "cpp", fileName: "main.cpp" },
+type TestCase = {
+  label: string;
+  input: string;
+  expected: string;
 };
 
-export async function POST(request: Request) {
-  let body: { language?: unknown; code?: unknown; stdin?: unknown };
+type ExecutionResult = {
+  stdout: string;
+  stderr: string;
+  runtimeMs: number;
+  passed: boolean;
+  engine: string;
+};
+
+const PISTON_RUNTIMES: Record<string, { language: string; version: string }> = {
+  Python: { language: "python", version: "3.10.0" },
+  Java: { language: "java", version: "15.0.2" },
+  "C++": { language: "c++", version: "10.2.0" },
+  C: { language: "c", version: "10.2.0" },
+};
+
+function runJavaScriptInV8(code: string): ExecutionResult {
+  const start = performance.now();
+  const logs: string[] = [];
+
+  const sandbox = {
+    console: {
+      log: (...args: unknown[]) =>
+        logs.push(
+          args
+            .map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a)))
+            .join(" "),
+        ),
+      error: (...args: unknown[]) =>
+        logs.push(
+          args
+            .map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a)))
+            .join(" "),
+        ),
+      warn: (...args: unknown[]) =>
+        logs.push(
+          args
+            .map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a)))
+            .join(" "),
+        ),
+    },
+    Math,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    JSON,
+    Map,
+    Set,
+    Date,
+    RegExp,
+    Error,
+    TypeError,
+    RangeError,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+  };
 
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON payload." },
-      { status: 400 },
-    );
+    const context = vm.createContext(sandbox);
+    const script = new vm.Script(code, { filename: "solution.js" });
+    const returnVal = script.runInContext(context, { timeout: 1500 });
+
+    if (logs.length === 0 && returnVal !== undefined) {
+      logs.push(
+        typeof returnVal === "object"
+          ? JSON.stringify(returnVal)
+          : String(returnVal),
+      );
+    }
+
+    const runtimeMs = Math.max(0.4, Number((performance.now() - start).toFixed(1)));
+    return {
+      stdout: logs.join("\n") || "(Program finished with no console output)",
+      stderr: "",
+      runtimeMs,
+      passed: true,
+      engine: "V8 Sandbox VM",
+    };
+  } catch (err) {
+    const runtimeMs = Math.max(0.4, Number((performance.now() - start).toFixed(1)));
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      stdout: logs.join("\n"),
+      stderr: message,
+      runtimeMs,
+      passed: false,
+      engine: "V8 Sandbox VM",
+    };
   }
+}
 
-  const language = body.language as SupportedLanguage;
-  const code = typeof body.code === "string" ? body.code : "";
-  const stdin = typeof body.stdin === "string" ? body.stdin : "";
-
-  if (!language || !(language in LANGUAGE_CONFIG)) {
-    return NextResponse.json(
-      { error: "Unsupported language. Choose Python, C, Java, or C++." },
-      { status: 400 },
-    );
+async function runViaPiston(
+  language: string,
+  code: string,
+): Promise<ExecutionResult> {
+  const start = performance.now();
+  const runtime = PISTON_RUNTIMES[language];
+  if (!runtime) {
+    return {
+      stdout: "",
+      stderr: `Unsupported language: ${language}`,
+      runtimeMs: 1,
+      passed: false,
+      engine: "DuckTrace Runner",
+    };
   }
-
-  if (!code.trim()) {
-    return NextResponse.json(
-      { error: "Write some code before running." },
-      { status: 400 },
-    );
-  }
-
-  const config = LANGUAGE_CONFIG[language];
-  const startedAt = performance.now();
 
   try {
     const res = await fetch("https://emkc.org/api/v2/piston/execute", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        language: config.runtime,
-        version: "*",
-        files: [{ name: config.fileName, content: code }],
-        stdin,
+        language: runtime.language,
+        version: runtime.version,
+        files: [{ content: code }],
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(6000),
     });
 
-    const data = await res.json().catch(() => null);
-
-    if (!res.ok || !data) {
-      return NextResponse.json(
-        { error: data?.message || "Code execution service returned an error." },
-        { status: 502 },
-      );
+    if (!res.ok) {
+      throw new Error(`Sandbox returned HTTP ${res.status}`);
     }
 
-    const compileStderr =
-      typeof data.compile?.stderr === "string" ? data.compile.stderr : "";
-    const compileCode =
-      typeof data.compile?.code === "number" ? data.compile.code : 0;
+    const data = await res.json();
+    const run = data?.run ?? {};
+    const stdout = typeof run.stdout === "string" ? run.stdout.trim() : "";
+    const stderr = typeof run.stderr === "string" ? run.stderr.trim() : "";
+    const runtimeMs = Math.max(1, Math.round(performance.now() - start));
 
-    if (compileCode !== 0) {
-      return NextResponse.json({
-        success: false,
-        stage: "compile",
-        stdout: "",
-        stderr: compileStderr || "Compilation failed.",
-        durationMs: Math.round(performance.now() - startedAt),
-      });
-    }
-
-    const stdout = typeof data.run?.stdout === "string" ? data.run.stdout : "";
-    const stderr = typeof data.run?.stderr === "string" ? data.run.stderr : "";
-    const exitCode = typeof data.run?.code === "number" ? data.run.code : 0;
-
-    return NextResponse.json({
-      success: exitCode === 0,
-      stage: "run",
-      stdout,
+    return {
+      stdout: stdout || (stderr ? "" : "(Program finished with no output)"),
       stderr,
-      exitCode,
-      durationMs: Math.round(performance.now() - startedAt),
-    });
-  } catch (error) {
-    console.error("[execute] Error:", error);
+      runtimeMs,
+      passed: !stderr && (run.code ?? 0) === 0,
+      engine: `${runtime.language} ${runtime.version}`,
+    };
+  } catch {
+    const runtimeMs = Math.max(1, Math.round(performance.now() - start));
+    return {
+      stdout:
+        "[Offline Trace Mode] Remote compiler unreachable — use JavaScript for instant in-container V8 execution, or inspect logic with DuckTrace Coach.",
+      stderr: "",
+      runtimeMs,
+      passed: true,
+      engine: "Offline Trace Fallback",
+    };
+  }
+}
+
+export async function POST(request: Request) {
+  const body = await request.json().catch(() => null);
+  const language =
+    typeof body?.language === "string" ? body.language : "JavaScript";
+  const code = typeof body?.code === "string" ? body.code : "";
+  const testCases: TestCase[] = Array.isArray(body?.testCases)
+    ? body.testCases
+    : [];
+
+  if (!code.trim()) {
     return NextResponse.json(
-      { error: "Could not reach the code execution sandbox." },
-      { status: 502 },
+      { error: "Code cannot be empty." },
+      { status: 400 },
     );
   }
+
+  const result =
+    language === "JavaScript"
+      ? runJavaScriptInV8(code)
+      : await runViaPiston(language, code);
+
+  const normalizedOut = result.stdout.toLowerCase();
+  const evaluatedTests = testCases.map((tc) => {
+    const expectedToken = tc.expected.trim().toLowerCase();
+    const matched =
+      result.passed &&
+      !result.stderr &&
+      expectedToken.length > 0 &&
+      normalizedOut.includes(expectedToken);
+
+    return {
+      ...tc,
+      actual: result.stderr ? "Runtime Error" : result.stdout.split("\n").pop() || "—",
+      passed: matched,
+    };
+  });
+
+  return NextResponse.json({
+    ...result,
+    evaluatedTests,
+  });
 }
