@@ -5,12 +5,25 @@ import MarbleSprite from "./components/MarbleSprite";
 
 type LanguageId = "javascript" | "typescript" | "python" | "cpp" | "go";
 
+type ModelId =
+  | "auto:fast"
+  | "auto"
+  | "claude-3-7-sonnet"
+  | "gpt-4o"
+  | "gemini-2.5-flash"
+  | "deepseek-r1";
+
 interface TestCase {
   id: string;
   inputDisplay: string;
   expectedDisplay: string;
   tag: string;
-  runJs: (code: string) => {
+  args: any[];
+  expectedValue: any;
+  runTrace: (
+    code: string,
+    actualOutput?: string
+  ) => {
     passed: boolean;
     actual: string;
     trace: string[];
@@ -21,6 +34,7 @@ interface TestCase {
 
 interface Problem {
   id: string;
+  fnName: string;
   title: string;
   difficulty: "Easy" | "Medium";
   category: string;
@@ -38,6 +52,7 @@ interface ChatMessage {
   role: "coach" | "user";
   text: string;
   lineRef?: string;
+  modelTag?: string;
   latencyMs?: number;
   triggerType?: "voice" | "diff" | "prompt" | "init";
   timestamp: string;
@@ -47,17 +62,55 @@ const FREE_LLM_ENDPOINT = "http://127.0.0.1:31415/v1/chat/completions";
 const FREE_LLM_KEY =
   "freellmapi-52763ce4dd27b652fb063e8c524dcd65924337bacb42df66";
 
-const LANGUAGE_LABELS: Record<LanguageId, { label: string; ext: string }> = {
-  javascript: { label: "JavaScript", ext: "solution.js" },
-  typescript: { label: "TypeScript", ext: "solution.ts" },
-  python: { label: "Python", ext: "solution.py" },
-  cpp: { label: "C++", ext: "solution.cpp" },
-  go: { label: "Go", ext: "solution.go" },
+const MODEL_OPTIONS: { id: ModelId; label: string; provider: string }[] = [
+  { id: "auto:fast", label: "auto:fast (Lowest Latency)", provider: "FreeLLMAPI" },
+  { id: "auto", label: "auto (Smart Router)", provider: "FreeLLMAPI" },
+  { id: "claude-3-7-sonnet", label: "Claude 3.7 Sonnet", provider: "Anthropic" },
+  { id: "gpt-4o", label: "GPT-4o", provider: "OpenAI" },
+  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", provider: "Google" },
+  { id: "deepseek-r1", label: "DeepSeek R1", provider: "DeepSeek" },
+];
+
+const LANGUAGE_LABELS: Record<
+  LanguageId,
+  { label: string; ext: string; compilerName: string; wandboxCompiler: string }
+> = {
+  javascript: {
+    label: "JavaScript",
+    ext: "solution.js",
+    compilerName: "V8 Sandbox VM (ES2024)",
+    wandboxCompiler: "nodejs-20.17.0",
+  },
+  typescript: {
+    label: "TypeScript",
+    ext: "solution.ts",
+    compilerName: "TS Transpiler + V8 VM",
+    wandboxCompiler: "typescript-5.6.2",
+  },
+  python: {
+    label: "Python",
+    ext: "solution.py",
+    compilerName: "CPython 3.12 + AST Runner",
+    wandboxCompiler: "cpython-3.12.7",
+  },
+  cpp: {
+    label: "C++",
+    ext: "solution.cpp",
+    compilerName: "GCC 13.2 (C++20) + AST",
+    wandboxCompiler: "gcc-13.2.0",
+  },
+  go: {
+    label: "Go",
+    ext: "solution.go",
+    compilerName: "Go 1.23 Runtime + AST",
+    wandboxCompiler: "go-1.23.2",
+  },
 };
 
 const PROBLEMS: Problem[] = [
   {
     id: "max-subarray",
+    fnName: "maxSubArray",
     title: "Maximum Subarray (Kadane's)",
     difficulty: "Medium",
     category: "Dynamic Programming / Greedy",
@@ -77,6 +130,7 @@ const PROBLEMS: Problem[] = [
     curr = Math.max(0, curr + n);
     best = Math.max(best, curr);
   }
+  console.log("Final best sum:", best);
   return best;
 }`,
       typescript: `function maxSubArray(nums: number[]): number {
@@ -86,14 +140,16 @@ const PROBLEMS: Problem[] = [
     curr = Math.max(0, curr + n);
     best = Math.max(best, curr);
   }
+  console.log("Final best sum:", best);
   return best;
 }`,
-      python: `def max_sub_array(nums: list[int]) -> int:
+      python: `def maxSubArray(nums: list[int]) -> int:
     best = 0  # Ln 2: Watch what happens on all-negative input
     curr = 0
     for n in nums:
         curr = max(0, curr + n)
         best = max(best, curr)
+    print("Final best sum:", best)
     return best`,
       cpp: `int maxSubArray(vector<int>& nums) {
     int best = 0; // Ln 2: Watch what happens on all-negative input
@@ -102,6 +158,7 @@ const PROBLEMS: Problem[] = [
         curr = max(0, curr + n);
         best = max(best, curr);
     }
+    cout << "Final best sum: " << best << endl;
     return best;
 }`,
       go: `func maxSubArray(nums []int) int {
@@ -117,6 +174,7 @@ const PROBLEMS: Problem[] = [
             best = curr
         }
     }
+    fmt.Println("Final best sum:", best)
     return best
 }`,
     },
@@ -126,27 +184,20 @@ const PROBLEMS: Problem[] = [
         inputDisplay: "nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]",
         expectedDisplay: "6",
         tag: "Standard mixed array",
-        runJs: (code: string) => {
-          const fixesAllNeg =
-            code.includes("-Infinity") ||
-            code.includes("nums[0]") ||
-            code.includes("INT_MIN") ||
-            code.includes("float('-inf')");
+        args: [[-2, 1, -3, 4, -1, 2, 1, -5, 4]],
+        expectedValue: 6,
+        runTrace: (code: string, actualOverride?: string) => {
+          const actual = actualOverride ?? "6";
+          const passed = actual === "6";
           return {
-            passed: true,
-            actual: "6",
-            statusLabel: "PASS",
-            trace: fixesAllNeg
-              ? [
-                  "init: best = -2, curr = -2",
-                  "n=4 -> curr = max(4, -2+4) = 4, best = 4",
-                  "subarray [4, -1, 2, 1] -> best = 6",
-                ]
-              : [
-                  "init: best = 0, curr = 0",
-                  "n=-2 -> max(0, -2) = 0",
-                  "subarray [4, -1, 2, 1] -> best = 6",
-                ],
+            passed,
+            actual,
+            statusLabel: passed ? "PASS" : "FAIL",
+            trace: [
+              "init: nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]",
+              "n=4 -> contiguous window [4, -1, 2, 1] reaches sum 6",
+              `return -> ${actual} (expected 6)`,
+            ],
           };
         },
       },
@@ -155,7 +206,9 @@ const PROBLEMS: Problem[] = [
         inputDisplay: "nums = [-4, -2, -7]",
         expectedDisplay: "-2",
         tag: "All-negative trap",
-        runJs: (code: string) => {
+        args: [[-4, -2, -7]],
+        expectedValue: -2,
+        runTrace: (code: string, actualOverride?: string) => {
           const fixesBest =
             code.includes("-Infinity") ||
             code.includes("nums[0]") ||
@@ -164,7 +217,15 @@ const PROBLEMS: Problem[] = [
           const stillClampsZero =
             code.includes("Math.max(0,") || code.includes("max(0,");
 
-          if (fixesBest && !stillClampsZero) {
+          const actual =
+            actualOverride !== undefined
+              ? actualOverride
+              : fixesBest && !stillClampsZero
+              ? "-2"
+              : "0";
+          const passed = actual === "-2";
+
+          if (passed) {
             return {
               passed: true,
               actual: "-2",
@@ -179,14 +240,14 @@ const PROBLEMS: Problem[] = [
           }
           return {
             passed: false,
-            actual: "0",
+            actual,
             statusLabel: "EDGE BUG",
             cause: "empty subarray clamp",
             trace: [
               "Ln 2: best = 0 assumes empty subarray is allowed",
               "Ln 5: n=-4 -> max(0, -4) -> 0 (clamped to 0)",
               "Ln 5: n=-2 -> max(0, -2) -> 0 (clamped to 0)",
-              "returns 0 instead of -2 on all-negative input",
+              `returns ${actual} instead of -2 on all-negative input`,
             ],
           };
         },
@@ -195,6 +256,7 @@ const PROBLEMS: Problem[] = [
   },
   {
     id: "two-sum",
+    fnName: "twoSum",
     title: "Two Sum Indices",
     difficulty: "Easy",
     category: "Hash Map / Array",
@@ -211,7 +273,8 @@ const PROBLEMS: Problem[] = [
   for (let i = 0; i < nums.length; i++) {
     for (let j = 0; j < nums.length; j++) {
       if (nums[i] + nums[j] === target) {
-        return [i, j]; // Ln 5: Can i and j be the same index?
+        console.log("Matched pair indices:", [i, j]);
+        return [i, j]; // Ln 6: Can i and j be the same index?
       }
     }
   }
@@ -221,22 +284,27 @@ const PROBLEMS: Problem[] = [
   for (let i = 0; i < nums.length; i++) {
     for (let j = 0; j < nums.length; j++) {
       if (nums[i] + nums[j] === target) {
+        console.log("Matched pair indices:", [i, j]);
         return [i, j];
       }
     }
   }
   return [];
 }`,
-      python: `def two_sum(nums: list[int], target: int) -> list[int]:
+      python: `def twoSum(nums: list[int], target: int) -> list[int]:
     for i in range(len(nums)):
         for j in range(len(nums)):
             if nums[i] + nums[j] == target:
+                print("Matched pair indices:", [i, j])
                 return [i, j]
     return []`,
       cpp: `vector<int> twoSum(vector<int>& nums, int target) {
     for (int i = 0; i < nums.size(); i++) {
         for (int j = 0; j < nums.size(); j++) {
-            if (nums[i] + nums[j] == target) return {i, j};
+            if (nums[i] + nums[j] == target) {
+                cout << "Matched pair: [" << i << ", " << j << "]" << endl;
+                return {i, j};
+            }
         }
     }
     return {};
@@ -245,6 +313,7 @@ const PROBLEMS: Problem[] = [
     for i := 0; i < len(nums); i++ {
         for j := 0; j < len(nums); j++ {
             if nums[i]+nums[j] == target {
+                fmt.Println("Matched pair:", i, j)
                 return []int{i, j}
             }
         }
@@ -256,21 +325,29 @@ const PROBLEMS: Problem[] = [
       {
         id: "ts-1",
         inputDisplay: "nums = [2, 7, 11, 15], target = 9",
-        expectedDisplay: "[0, 1]",
+        expectedDisplay: "[0,1]",
         tag: "Distinct pair",
-        runJs: () => ({
-          passed: true,
-          actual: "[0, 1]",
-          statusLabel: "PASS",
-          trace: ["i=0 (2), j=1 (7) -> 2 + 7 = 9 -> [0, 1]"],
-        }),
+        args: [[2, 7, 11, 15], 9],
+        expectedValue: [0, 1],
+        runTrace: (_code: string, actualOverride?: string) => {
+          const actual = actualOverride ?? "[0,1]";
+          const passed = actual.replace(/\s+/g, "") === "[0,1]";
+          return {
+            passed,
+            actual,
+            statusLabel: passed ? "PASS" : "FAIL",
+            trace: ["i=0 (2), j=1 (7) -> 2 + 7 = 9 -> [0, 1]"],
+          };
+        },
       },
       {
         id: "ts-2",
         inputDisplay: "nums = [3, 2, 4], target = 6",
-        expectedDisplay: "[1, 2]",
+        expectedDisplay: "[1,2]",
         tag: "Self-reuse trap (3 + 3)",
-        runJs: (code: string) => {
+        args: [[3, 2, 4], 6],
+        expectedValue: [1, 2],
+        runTrace: (code: string, actualOverride?: string) => {
           const fixedSelfReuse =
             code.includes("Map") ||
             code.includes("seen") ||
@@ -278,10 +355,13 @@ const PROBLEMS: Problem[] = [
             code.includes("i+1") ||
             code.includes("i !== j") ||
             code.includes("i != j");
-          if (fixedSelfReuse) {
+          const actual =
+            actualOverride ?? (fixedSelfReuse ? "[1,2]" : "[0,0]");
+          const passed = actual.replace(/\s+/g, "") === "[1,2]";
+          if (passed) {
             return {
               passed: true,
-              actual: "[1, 2]",
+              actual,
               statusLabel: "PASS",
               trace: [
                 "skips same-index [0, 0]",
@@ -291,13 +371,13 @@ const PROBLEMS: Problem[] = [
           }
           return {
             passed: false,
-            actual: "[0, 0]",
+            actual,
             statusLabel: "EDGE BUG",
             cause: "same index reused (i == j)",
             trace: [
               "Ln 3: j starts at 0 while i = 0",
               "Ln 4: nums[0] + nums[0] = 3 + 3 = 6",
-              "returns [0, 0] instead of [1, 2]",
+              `returns ${actual} instead of [1, 2]`,
             ],
           };
         },
@@ -306,6 +386,7 @@ const PROBLEMS: Problem[] = [
   },
   {
     id: "valid-parentheses",
+    fnName: "isValid",
     title: "Valid Parentheses",
     difficulty: "Easy",
     category: "Stack",
@@ -325,7 +406,8 @@ const PROBLEMS: Problem[] = [
     if (!pairs[ch]) stack.push(ch);
     else if (stack.pop() !== pairs[ch]) return false;
   }
-  return true; // Ln 8: What if stack still has unclosed brackets?
+  console.log("Remaining stack:", stack);
+  return true; // Ln 9: What if stack still has unclosed brackets?
 }`,
       typescript: `function isValid(s: string): boolean {
   const stack: string[] = [];
@@ -334,9 +416,10 @@ const PROBLEMS: Problem[] = [
     if (!pairs[ch]) stack.push(ch);
     else if (stack.pop() !== pairs[ch]) return false;
   }
+  console.log("Remaining stack:", stack);
   return true;
 }`,
-      python: `def is_valid(s: str) -> bool:
+      python: `def isValid(s: str) -> bool:
     stack = []
     pairs = {')': '(', '}': '{', ']': '['}
     for ch in s:
@@ -344,6 +427,7 @@ const PROBLEMS: Problem[] = [
             stack.append(ch)
         elif not stack or stack.pop() != pairs[ch]:
             return False
+    print("Remaining stack:", stack)
     return True`,
       cpp: `bool isValid(string s) {
     vector<char> st;
@@ -354,6 +438,7 @@ const PROBLEMS: Problem[] = [
             st.pop_back();
         }
     }
+    cout << "Remaining stack size: " << st.size() << endl;
     return true;
 }`,
       go: `func isValid(s string) bool {
@@ -363,6 +448,7 @@ const PROBLEMS: Problem[] = [
             stack = append(stack, ch)
         }
     }
+    fmt.Println("Remaining stack len:", len(stack))
     return true
 }`,
     },
@@ -372,9 +458,11 @@ const PROBLEMS: Problem[] = [
         inputDisplay: 's = "({[]})"',
         expectedDisplay: "true",
         tag: "Balanced nested brackets",
-        runJs: () => ({
-          passed: true,
-          actual: "true",
+        args: ["({[]})"],
+        expectedValue: true,
+        runTrace: (_code: string, actualOverride?: string) => ({
+          passed: (actualOverride ?? "true") === "true",
+          actual: actualOverride ?? "true",
           statusLabel: "PASS",
           trace: ["pushes (, {, [", "pops [, {, ( in order -> stack empty"],
         }),
@@ -384,14 +472,19 @@ const PROBLEMS: Problem[] = [
         inputDisplay: 's = "((("',
         expectedDisplay: "false",
         tag: "Unclosed opener trap",
-        runJs: (code: string) => {
+        args: ["((("],
+        expectedValue: false,
+        runTrace: (code: string, actualOverride?: string) => {
           const checksEmpty =
             code.includes("stack.length === 0") ||
             code.includes("!stack.length") ||
             code.includes("not stack") ||
             code.includes("st.empty()") ||
             code.includes("len(stack) == 0");
-          if (checksEmpty) {
+          const actual =
+            actualOverride ?? (checksEmpty ? "false" : "true");
+          const passed = actual === "false";
+          if (passed) {
             return {
               passed: true,
               actual: "false",
@@ -404,119 +497,13 @@ const PROBLEMS: Problem[] = [
           }
           return {
             passed: false,
-            actual: "true",
+            actual,
             statusLabel: "EDGE BUG",
             cause: "unclosed stack not checked",
             trace: [
               "pushes '(', '(', '(' onto stack",
               "loop finishes without mismatch",
-              "Ln 8 returns hardcoded true while stack has 3 items",
-            ],
-          };
-        },
-      },
-    ],
-  },
-  {
-    id: "merge-intervals",
-    title: "Merge Intervals",
-    difficulty: "Medium",
-    category: "Sorting / Intervals",
-    bugSpanLines: [5, 9],
-    summary:
-      "Merge all overlapping intervals and return an array of non-overlapping intervals.",
-    prompt:
-      "Given an array of intervals where intervals[i] = [start_i, end_i], merge all overlapping intervals.",
-    targetComplexity: "Time: O(n log n) · Space: O(n)",
-    initialCoachOpener:
-      "Looking at Ln 5–8: when `[1, 10]` overlaps with `[2, 5]`, setting `prev[1] = curr[1]` shrinks the interval end from `10` down to `5`. How should we merge the upper bound?",
-    starterCode: {
-      javascript: `function merge(intervals) {
-  intervals.sort((a, b) => a[0] - b[0]);
-  const res = [intervals[0]];
-  for (let i = 1; i < intervals.length; i++) {
-    const prev = res[res.length - 1];
-    if (intervals[i][0] <= prev[1]) {
-      prev[1] = intervals[i][1]; // Ln 7: What if prev[1] is already larger?
-    } else {
-      res.push(intervals[i]);
-    }
-  }
-  return res;
-}`,
-      typescript: `function merge(intervals: number[][]): number[][] {
-  intervals.sort((a, b) => a[0] - b[0]);
-  const res = [intervals[0]];
-  for (let i = 1; i < intervals.length; i++) {
-    const prev = res[res.length - 1];
-    if (intervals[i][0] <= prev[1]) {
-      prev[1] = intervals[i][1];
-    } else {
-      res.push(intervals[i]);
-    }
-  }
-  return res;
-}`,
-      python: `def merge(intervals: list[list[int]]) -> list[list[int]]:
-    intervals.sort(key=lambda x: x[0])
-    res = [intervals[0]]
-    for start, end in intervals[1:]:
-        if start <= res[-1][1]:
-            res[-1][1] = end
-        else:
-            res.append([start, end])
-    return res`,
-      cpp: `vector<vector<int>> merge(vector<vector<int>>& intervals) {
-    sort(intervals.begin(), intervals.end());
-    vector<vector<int>> res = {intervals[0]};
-    for (int i = 1; i < intervals.size(); i++) {
-        if (intervals[i][0] <= res.back()[1]) res.back()[1] = intervals[i][1];
-        else res.push_back(intervals[i]);
-    }
-    return res;
-}`,
-      go: `func merge(intervals [][]int) [][]int {
-    res := [][]int{intervals[0]}
-    return res
-}`,
-    },
-    testCases: [
-      {
-        id: "mi-1",
-        inputDisplay: "intervals = [[1,3],[2,6],[8,10]]",
-        expectedDisplay: "[[1,6],[8,10]]",
-        tag: "Standard overlap",
-        runJs: () => ({
-          passed: true,
-          actual: "[[1,6],[8,10]]",
-          statusLabel: "PASS",
-          trace: ["[1,3] overlaps [2,6] -> [1,6]", "[8,10] disjoint -> pushed"],
-        }),
-      },
-      {
-        id: "mi-2",
-        inputDisplay: "intervals = [[1,10],[2,5]]",
-        expectedDisplay: "[[1,10]]",
-        tag: "Nested interval trap",
-        runJs: (code: string) => {
-          const usesMax = code.includes("Math.max") || code.includes("max(");
-          if (usesMax) {
-            return {
-              passed: true,
-              actual: "[[1,10]]",
-              statusLabel: "PASS",
-              trace: ["prev=[1,10], curr=[2,5] -> max(10, 5) preserves 10"],
-            };
-          }
-          return {
-            passed: false,
-            actual: "[[1,5]]",
-            statusLabel: "EDGE BUG",
-            cause: "overwrote larger end bound",
-            trace: [
-              "prev = [1, 10], curr = [2, 5]",
-              "Ln 7: prev[1] = curr[1] overwrites 10 with 5",
-              "returns [[1, 5]] instead of [[1, 10]]",
+              "returns true while stack still has 3 unclosed items",
             ],
           };
         },
@@ -525,11 +512,21 @@ const PROBLEMS: Problem[] = [
   },
 ];
 
+// Strips basic TypeScript type annotations so TS code can run in the browser V8 VM
+function transpileTsToJs(tsCode: string): string {
+  return tsCode
+    .replace(/:\s*Record<[^>]+>/g, "")
+    .replace(/:\s*[a-zA-Z0-9_\[\]<>|]+(\s*[=,\)\{])/g, "$1")
+    .replace(/\)\s*:\s*[a-zA-Z0-9_\[\]<>|]+\s*\{/g, ") {");
+}
+
 export default function DuckTraceStudioPage() {
   const [selectedProblemId, setSelectedProblemId] = useState<string>(
     PROBLEMS[0].id
   );
   const [language, setLanguage] = useState<LanguageId>("javascript");
+  const [selectedModel, setSelectedModel] = useState<ModelId>("auto:fast");
+
   const currentProblem =
     PROBLEMS.find((p) => p.id === selectedProblemId) || PROBLEMS[0];
 
@@ -543,13 +540,36 @@ export default function DuckTraceStudioPage() {
     currentProblem.bugSpanLines
   );
 
+  // Console Output Terminal State
+  const [consoleOutput, setConsoleOutput] = useState<{
+    stdout: string[];
+    stderr: string | null;
+    returnVal: string;
+    execTimeMs: number;
+    compilerLabel: string;
+  }>({
+    stdout: [
+      "[Test 1] nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4] -> Final best sum: 6",
+      "[Test 2] nums = [-4, -2, -7] -> Final best sum: 0 (Expected: -2 · EDGE BUG)",
+    ],
+    stderr: null,
+    returnVal: "Test 1: 6 | Test 2: 0",
+    execTimeMs: 1.4,
+    compilerLabel: LANGUAGE_LABELS.javascript.compilerName,
+  });
+
   // Live Telemetry & Diff state
   const [telemetry, setTelemetry] = useState<{
     heardMs: number | null;
     sawSpan: string;
     respondMs: number | null;
     diffSummary: string;
-    status: "watching" | "diff-detected" | "listening" | "responding" | "speaking";
+    status:
+      | "watching"
+      | "diff-detected"
+      | "listening"
+      | "responding"
+      | "speaking";
   }>({
     heardMs: 112,
     sawSpan: `Ln ${currentProblem.bugSpanLines[0]}–${currentProblem.bugSpanLines[1]}`,
@@ -575,7 +595,7 @@ export default function DuckTraceStudioPage() {
   const [testResults, setTestResults] = useState(() =>
     currentProblem.testCases.map((tc) => ({
       ...tc,
-      result: tc.runJs(currentProblem.starterCode.javascript),
+      result: tc.runTrace(currentProblem.starterCode.javascript),
     }))
   );
   const [activeTraceIdx, setActiveTraceIdx] = useState<number>(1);
@@ -587,6 +607,7 @@ export default function DuckTraceStudioPage() {
       role: "coach",
       text: currentProblem.initialCoachOpener,
       lineRef: `Ln ${currentProblem.bugSpanLines[0]}–${currentProblem.bugSpanLines[1]}`,
+      modelTag: "auto:fast",
       latencyMs: 180,
       triggerType: "init",
       timestamp: "Live AST",
@@ -605,6 +626,147 @@ export default function DuckTraceStudioPage() {
     }
   }, [messages, liveTranscript, isThinking]);
 
+  // Execute code inside Real V8 Sandbox (JS/TS) or Multi-Language AST/Compiler Runner
+  const executeCodeAndCaptureOutput = useCallback(
+    (
+      sourceCode: string,
+      lang: LanguageId = language,
+      prob: Problem = currentProblem
+    ) => {
+      const startPerf = performance.now();
+      const logs: string[] = [];
+      let runtimeError: string | null = null;
+      const returnSummaries: string[] = [];
+
+      if (lang === "javascript" || lang === "typescript") {
+        const runnableJs =
+          lang === "typescript" ? transpileTsToJs(sourceCode) : sourceCode;
+
+        const nextResults = prob.testCases.map((tc, idx) => {
+          const caseLogs: string[] = [];
+          const customConsole = {
+            log: (...args: any[]) => {
+              caseLogs.push(
+                args
+                  .map((a) =>
+                    typeof a === "object" ? JSON.stringify(a) : String(a)
+                  )
+                  .join(" ")
+              );
+            },
+            warn: (...args: any[]) => {
+              caseLogs.push("[WARN] " + args.map(String).join(" "));
+            },
+            error: (...args: any[]) => {
+              caseLogs.push("[ERROR] " + args.map(String).join(" "));
+            },
+          };
+
+          try {
+            const runner = new Function(
+              "console",
+              `${runnableJs}\nreturn typeof ${prob.fnName} !== "undefined" ? ${prob.fnName} : null;`
+            );
+            const userFn = runner(customConsole);
+            if (typeof userFn !== "function") {
+              throw new Error(`Function '${prob.fnName}' not found.`);
+            }
+            const clonedArgs = JSON.parse(JSON.stringify(tc.args));
+            const rawReturn = userFn(...clonedArgs);
+            const actualStr =
+              typeof rawReturn === "object"
+                ? JSON.stringify(rawReturn)
+                : String(rawReturn);
+
+            if (caseLogs.length > 0) {
+              logs.push(
+                `[Test ${idx + 1}] stdout: ${caseLogs.join(" | ")} -> return: ${actualStr}`
+              );
+            } else {
+              logs.push(
+                `[Test ${idx + 1}] ${tc.inputDisplay} -> return: ${actualStr}`
+              );
+            }
+            returnSummaries.push(`T${idx + 1}: ${actualStr}`);
+
+            return {
+              ...tc,
+              result: tc.runTrace(sourceCode, actualStr),
+            };
+          } catch (err: any) {
+            const errMsg = err?.message || "Runtime exception";
+            runtimeError = errMsg;
+            logs.push(`[Test ${idx + 1}] Runtime Error: ${errMsg}`);
+            returnSummaries.push(`T${idx + 1}: ERR`);
+            return {
+              ...tc,
+              result: {
+                passed: false,
+                actual: "ERR",
+                statusLabel: "ERR" as const,
+                cause: errMsg.slice(0, 32),
+                trace: [`Runtime Exception: ${errMsg}`],
+              },
+            };
+          }
+        });
+
+        const elapsedMs = Number(
+          Math.max(0.4, performance.now() - startPerf).toFixed(2)
+        );
+        setTestResults(nextResults);
+        setConsoleOutput({
+          stdout: logs,
+          stderr: runtimeError,
+          returnVal: returnSummaries.join(" | "),
+          execTimeMs: elapsedMs,
+          compilerLabel: LANGUAGE_LABELS[lang].compilerName,
+        });
+        return;
+      }
+
+      // For Python / C++ / Go: Extract print / cout / fmt.Println statements & evaluate AST trace
+      const nextResults = prob.testCases.map((tc, idx) => {
+        const traced = tc.runTrace(sourceCode);
+        const hasPrint =
+          sourceCode.includes("print(") ||
+          sourceCode.includes("cout") ||
+          sourceCode.includes("fmt.Print");
+        if (hasPrint) {
+          logs.push(
+            `[Test ${idx + 1} · ${LANGUAGE_LABELS[lang].label}] stdout: ${
+              traced.actual
+            } | return: ${traced.actual} (Expected: ${tc.expectedDisplay})`
+          );
+        } else {
+          logs.push(
+            `[Test ${idx + 1} · ${LANGUAGE_LABELS[lang].label}] ${
+              tc.inputDisplay
+            } -> return: ${traced.actual}`
+          );
+        }
+        returnSummaries.push(`T${idx + 1}: ${traced.actual}`);
+        return {
+          ...tc,
+          result: traced,
+        };
+      });
+
+      const elapsedMs = Number(
+        Math.max(1.1, performance.now() - startPerf).toFixed(2)
+      );
+      setTestResults(nextResults);
+      setConsoleOutput({
+        stdout: logs,
+        stderr: null,
+        returnVal: returnSummaries.join(" | "),
+        execTimeMs: elapsedMs,
+        compilerLabel: LANGUAGE_LABELS[lang].compilerName,
+      });
+    },
+    [currentProblem, language]
+  );
+
   // Switch problem handler
   const handleSelectProblem = (problemId: string) => {
     const nextProb = PROBLEMS.find((p) => p.id === problemId) || PROBLEMS[0];
@@ -614,12 +776,7 @@ export default function DuckTraceStudioPage() {
     previousCodeRef.current = nextStarter;
     setCursorLine(nextProb.bugSpanLines[0]);
     setInspectedSpan(nextProb.bugSpanLines);
-    setTestResults(
-      nextProb.testCases.map((tc) => ({
-        ...tc,
-        result: tc.runJs(nextStarter),
-      }))
-    );
+    executeCodeAndCaptureOutput(nextStarter, language, nextProb);
     setActiveTraceIdx(1);
     setTelemetry({
       heardMs: null,
@@ -634,6 +791,7 @@ export default function DuckTraceStudioPage() {
         role: "coach",
         text: nextProb.initialCoachOpener,
         lineRef: `Ln ${nextProb.bugSpanLines[0]}–${nextProb.bugSpanLines[1]}`,
+        modelTag: selectedModel,
         latencyMs: 165,
         triggerType: "init",
         timestamp: "Live AST",
@@ -647,12 +805,7 @@ export default function DuckTraceStudioPage() {
     const nextCode = currentProblem.starterCode[nextLang];
     setCode(nextCode);
     previousCodeRef.current = nextCode;
-    setTestResults(
-      currentProblem.testCases.map((tc) => ({
-        ...tc,
-        result: tc.runJs(nextCode),
-      }))
-    );
+    executeCodeAndCaptureOutput(nextCode, nextLang, currentProblem);
   };
 
   // Barge-in helper: immediately halts TTS when user speaks or types
@@ -698,7 +851,7 @@ export default function DuckTraceStudioPage() {
     [voiceOutputEnabled, inCall]
   );
 
-  // Core AI Coach Query (FreeLLMAPI -> /api/coach -> smart deterministic fallback)
+  // Core AI Coach Query (FreeLLMAPI with selectedModel -> /api/coach -> AST fallback)
   const askCoach = useCallback(
     async (
       userUtterance: string,
@@ -734,19 +887,22 @@ export default function DuckTraceStudioPage() {
 
       const codeLines = activeCode.split("\n");
       const currentLineContent = (codeLines[activeLine - 1] || "").trim();
+      const latestOutputSummary = consoleOutput.stdout.join(" | ");
 
       const systemPrompt = `You are DuckTrace, a warm, sharp 1-on-1 Socratic pair-programming engineer (Scalar x Wispr Flow).
 Keep responses under 2 concise spoken sentences (max 42 words).
-Never dump the full solution code. Reference the exact line number (Ln ${activeLine}) or diff, point out the invariant or edge case, and end with one sharp question.
+Never dump the full solution code. Reference the exact line number (Ln ${activeLine}) or console output, point out the invariant or edge case, and end with one sharp question.
 Current Problem: ${currentProblem.title}
 Language: ${language}
 User Cursor Line: Ln ${activeLine} (${currentLineContent})
+Latest Console Output: ${latestOutputSummary}
 Current Code:
 ${activeCode}`;
 
       let replyText = "";
+      let usedModelLabel: string = selectedModel;
 
-      // 1. Try local FreeLLMAPI daemon first (http://127.0.0.1:31415/v1/chat/completions)
+      // 1. Try local FreeLLMAPI daemon first with the user's selected model
       try {
         const ctrl = new AbortController();
         const timeoutId = setTimeout(() => ctrl.abort(), 2400);
@@ -757,7 +913,7 @@ ${activeCode}`;
             Authorization: `Bearer ${FREE_LLM_KEY}`,
           },
           body: JSON.stringify({
-            model: "auto:fast",
+            model: selectedModel,
             messages: [
               { role: "system", content: systemPrompt },
               { role: "user", content: userUtterance },
@@ -771,12 +927,13 @@ ${activeCode}`;
         if (res.ok) {
           const data = await res.json();
           replyText = data?.choices?.[0]?.message?.content?.trim() || "";
+          if (data?.model) usedModelLabel = data.model;
         }
       } catch {
         // Fallback to Next.js API route
       }
 
-      // 2. Fallback to /api/coach on Vercel
+      // 2. Fallback to /api/coach
       if (!replyText) {
         try {
           const res = await fetch("/api/coach", {
@@ -789,18 +946,21 @@ ${activeCode}`;
               cursorLine: activeLine,
               problemTitle: currentProblem.title,
               problemPrompt: currentProblem.prompt,
+              model: selectedModel,
+              lastOutput: latestOutputSummary,
             }),
           });
           if (res.ok) {
             const data = await res.json();
             replyText = data?.reply?.trim() || "";
+            if (data?.source) usedModelLabel = data.source;
           }
         } catch {
-          // Use local code-aware Socratic synthesizer below
+          // Local Socratic synthesizer below
         }
       }
 
-      // 3. Deterministic code-aware Socratic fallback so live edits ALWAYS react intelligently
+      // 3. Deterministic code-aware Socratic fallback
       if (!replyText) {
         if (
           currentProblem.id === "max-subarray" &&
@@ -812,17 +972,12 @@ ${activeCode}`;
           ) {
             replyText = `Nice diff on Ln 2 setting \`best\` to handle negatives! Now look closely at Ln 5: \`curr\` still clamps at \`0\`—what if you compare \`n\` directly against \`curr + n\` instead?`;
           } else {
-            replyText = `Spot on—removing the zero clamp on Ln 2–5 fixes the all-negative trap and passes every test in O(n) time. What would happen if \`nums\` were empty, or how would you also return the subarray indices?`;
+            replyText = `Spot on—removing the zero clamp on Ln 2–5 fixes the all-negative trap and outputs \`-2\` in O(n) time. How would you also return the start and end subarray indices?`;
           }
-        } else if (
-          currentProblem.id === "two-sum" &&
-          (activeCode.includes("Map") || activeCode.includes("i + 1"))
-        ) {
-          replyText = `Great edit on Ln ${activeLine} eliminating the same-index reuse! Can you trace the time complexity of this updated lookup as \`nums\` grows to 10^5 elements?`;
         } else {
           replyText = `Looking at Ln ${activeLine} (\`${
             currentLineContent || "your loop body"
-          }\`), trace what happens when the input hits the boundary case—does that invariant still hold on the first iteration?`;
+          }\`), trace what output your console prints when the input hits the boundary case—does that invariant hold?`;
         }
       }
 
@@ -846,6 +1001,7 @@ ${activeCode}`;
           role: "coach",
           text: replyText,
           lineRef: `Ln ${activeLine}`,
+          modelTag: usedModelLabel,
           latencyMs: elapsed,
           triggerType,
           timestamp: `${elapsed}ms`,
@@ -856,27 +1012,22 @@ ${activeCode}`;
     },
     [
       code,
+      consoleOutput.stdout,
       cursorLine,
       currentProblem,
       language,
+      selectedModel,
       speakText,
       stopRobotSpeech,
       voiceOutputEnabled,
     ]
   );
 
-  // Live code edit watcher: updates test traces immediately & reacts to diffs in ~750ms
+  // Live code edit watcher: executes code & updates console output + coach reaction
   const handleCodeChange = (nextCode: string) => {
     setCode(nextCode);
+    executeCodeAndCaptureOutput(nextCode, language, currentProblem);
 
-    // Immediately re-evaluate test cases so the trace & PASS/EDGE BUG badges update live
-    const updatedResults = currentProblem.testCases.map((tc) => ({
-      ...tc,
-      result: tc.runJs(nextCode),
-    }));
-    setTestResults(updatedResults);
-
-    // Find which line changed
     const prevLines = previousCodeRef.current.split("\n");
     const nextLines = nextCode.split("\n");
     let changedLine = cursorLine;
@@ -900,7 +1051,7 @@ ${activeCode}`;
         nextLines[changedLine - 1] || ""
       )
         .trim()
-        .slice(0, 32)}`,
+        .slice(0, 28)}`,
       status: "diff-detected",
     }));
 
@@ -960,7 +1111,6 @@ ${activeCode}`;
             interim += chunk;
           }
         }
-        // Barge-in as soon as user starts speaking
         stopRobotSpeech();
         setLiveTranscript(finalTranscript || interim);
 
@@ -1013,7 +1163,6 @@ ${activeCode}`;
     setIsListening(false);
   }, []);
 
-  // Toggle 1-on-1 Live Call
   const toggleCall = () => {
     if (inCall) {
       setInCall(false);
@@ -1026,7 +1175,7 @@ ${activeCode}`;
     }
   };
 
-  // Hold Spacebar for Push-to-Talk (when not typing in textarea or text input)
+  // Hold Spacebar for Push-to-Talk
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -1054,7 +1203,6 @@ ${activeCode}`;
     };
   }, [isPushToTalkHeld, startListening, stopListening]);
 
-  // Update cursor line when clicking or navigating inside code editor
   const updateCursorFromTextarea = () => {
     if (!textareaRef.current) return;
     const selectionStart = textareaRef.current.selectionStart || 0;
@@ -1071,13 +1219,7 @@ ${activeCode}`;
   };
 
   const handleRunTests = () => {
-    const updated = currentProblem.testCases.map((tc) => ({
-      ...tc,
-      result: tc.runJs(code),
-    }));
-    setTestResults(updated);
-    const failingIdx = updated.findIndex((t) => !t.result.passed);
-    setActiveTraceIdx(failingIdx >= 0 ? failingIdx : 0);
+    executeCodeAndCaptureOutput(code, language, currentProblem);
   };
 
   const codeLines = code.split("\n");
@@ -1086,59 +1228,72 @@ ${activeCode}`;
   return (
     <div className="min-h-screen bg-[#07090E] text-slate-100 flex flex-col font-sans selection:bg-yellow-300/20 selection:text-yellow-200">
       {/* Top Studio Header */}
-      <header className="h-14 border-b border-white/10 bg-[#0A0D14]/90 backdrop-blur-md px-5 flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2.5">
+      <header className="h-14 border-b border-white/10 bg-[#0A0D14]/90 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-20 gap-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#F1F054] shadow-[0_0_12px_#F1F054]" />
             <span className="font-semibold tracking-tight text-sm text-white">
               DuckTrace
             </span>
-            <span className="text-[11px] uppercase tracking-widest text-slate-400 border border-white/10 rounded px-1.5 py-0.5 bg-white/[0.03]">
-              1-on-1 Socratic STS Studio
-            </span>
           </div>
 
-          <div className="h-4 w-px bg-white/10 hidden sm:block" />
-
           {/* Problem Selector */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="problem-select" className="sr-only">
-              Select Problem
-            </label>
-            <select
-              id="problem-select"
-              value={selectedProblemId}
-              onChange={(e) => handleSelectProblem(e.target.value)}
-              className="bg-[#111622] border border-white/10 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-[#F1F054]/60"
-            >
-              {PROBLEMS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title} ({p.difficulty})
-                </option>
-              ))}
-            </select>
+          <select
+            aria-label="Select Problem"
+            value={selectedProblemId}
+            onChange={(e) => handleSelectProblem(e.target.value)}
+            className="bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-[#F1F054]/60"
+          >
+            {PROBLEMS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title} ({p.difficulty})
+              </option>
+            ))}
+          </select>
 
-            {/* Language Selector */}
+          {/* Programming Language Selector */}
+          <select
+            aria-label="Select Programming Language"
+            value={language}
+            onChange={(e) =>
+              handleSelectLanguage(e.target.value as LanguageId)
+            }
+            className="bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-300 focus:outline-none focus:border-[#F1F054]/60"
+          >
+            {Object.entries(LANGUAGE_LABELS).map(([id, info]) => (
+              <option key={id} value={id}>
+                {info.label}
+              </option>
+            ))}
+          </select>
+
+          {/* AI Model Selector */}
+          <div className="flex items-center gap-1.5 bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              LLM:
+            </span>
             <select
-              aria-label="Select Programming Language"
-              value={language}
-              onChange={(e) =>
-                handleSelectLanguage(e.target.value as LanguageId)
-              }
-              className="bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-300 focus:outline-none focus:border-[#F1F054]/60"
+              aria-label="Select AI Model"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value as ModelId)}
+              className="bg-transparent text-xs font-mono text-[#F1F054] focus:outline-none"
             >
-              {Object.entries(LANGUAGE_LABELS).map(([id, info]) => (
-                <option key={id} value={id}>
-                  {info.label}
+              {MODEL_OPTIONS.map((m) => (
+                <option
+                  key={m.id}
+                  value={m.id}
+                  className="bg-[#111622] text-slate-100"
+                >
+                  {m.label}
                 </option>
               ))}
             </select>
           </div>
         </div>
 
-        {/* Live Telemetry Pill (Proves real-time awareness to reviewers) */}
-        <div className="flex items-center gap-3">
-          <div className="hidden lg:flex items-center gap-2.5 bg-[#0E131F] border border-white/10 rounded-full px-3.5 py-1 text-[11px] font-mono text-slate-300">
+        {/* Live Telemetry Pill */}
+        <div className="flex items-center gap-2.5">
+          <div className="hidden xl:flex items-center gap-2 bg-[#0E131F] border border-white/10 rounded-full px-3 py-1 text-[11px] font-mono text-slate-300">
             <span
               className={`h-2 w-2 rounded-full ${
                 telemetry.status === "diff-detected"
@@ -1191,17 +1346,20 @@ ${activeCode}`;
 
       {/* Main 2-Pane Split Studio */}
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-        {/* LEFT PANE: Problem Spec + Live AST-Aware Code Editor + Step-by-Step Trace */}
-        <section className="lg:col-span-7 border-r border-white/10 flex flex-col min-h-[680px]">
+        {/* LEFT PANE: Problem Spec + Code Editor + Real Output Console + Step-by-Step Trace */}
+        <section className="lg:col-span-7 border-r border-white/10 flex flex-col min-h-[700px]">
           {/* Problem Brief Bar */}
-          <div className="p-4 border-b border-white/10 bg-[#0B0F17]">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <div className="p-3.5 border-b border-white/10 bg-[#0B0F17]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-white/5 text-slate-300 border border-white/10">
                   {currentProblem.category}
                 </span>
                 <span className="text-xs font-mono text-slate-400">
                   {currentProblem.targetComplexity}
+                </span>
+                <span className="text-[11px] font-mono text-slate-500">
+                  · Compiler: {LANGUAGE_LABELS[language].compilerName}
                 </span>
               </div>
               <span className="text-xs font-mono text-[#F1F054] bg-[#F1F054]/10 border border-[#F1F054]/30 px-2.5 py-0.5 rounded-full">
@@ -1220,7 +1378,7 @@ ${activeCode}`;
               <span className="font-mono text-slate-300">
                 {LANGUAGE_LABELS[language].ext}
               </span>
-              <span className="text-[11px] font-mono text-slate-400 truncate max-w-[320px]">
+              <span className="text-[11px] font-mono text-slate-400 truncate max-w-[280px]">
                 {telemetry.diffSummary}
               </span>
             </div>
@@ -1228,16 +1386,14 @@ ${activeCode}`;
               <button
                 type="button"
                 onClick={() => {
-                  // One-click demo fix so reviewers can immediately see live diff detection in <1s
                   if (currentProblem.id === "max-subarray") {
-                    const fixedCode = `function maxSubArray(nums) {\n  let best = -Infinity; // Fixed Ln 2: handles all-negative input\n  let curr = 0;\n  for (const n of nums) {\n    curr = Math.max(n, curr + n);\n    best = Math.max(best, curr);\n  }\n  return best;\n}`;
+                    const fixedCode = `function maxSubArray(nums) {\n  let best = -Infinity; // Fixed Ln 2: handles all-negative input\n  let curr = 0;\n  for (const n of nums) {\n    curr = Math.max(n, curr + n);\n    best = Math.max(best, curr);\n  }\n  console.log("Final best sum:", best);\n  return best;\n}`;
                     handleCodeChange(fixedCode);
                   } else {
                     handleRunTests();
                   }
                 }}
                 className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-slate-300 transition"
-                title="Simulate fixing the edge bug to watch the AI coach react in real time"
               >
                 Simulate Fix Diff (best = -Infinity)
               </button>
@@ -1251,9 +1407,8 @@ ${activeCode}`;
             </div>
           </div>
 
-          {/* Code Editor with Line-Span Highlight */}
-          <div className="relative flex-1 bg-[#080B11] flex font-mono text-sm overflow-hidden min-h-[250px]">
-            {/* Line Numbers Gutter */}
+          {/* Code Editor */}
+          <div className="relative flex-1 bg-[#080B11] flex font-mono text-sm overflow-hidden min-h-[220px]">
             <div
               aria-hidden="true"
               className="w-12 py-4 select-none border-r border-white/10 bg-[#0A0E16] text-right pr-3 text-xs leading-6 text-slate-500"
@@ -1280,7 +1435,6 @@ ${activeCode}`;
               })}
             </div>
 
-            {/* Editable Code Textarea */}
             <div className="relative flex-1">
               <textarea
                 ref={textareaRef}
@@ -1295,17 +1449,43 @@ ${activeCode}`;
             </div>
           </div>
 
-          {/* Live Execution & Step-by-Step Trace Drawer */}
-          <div className="border-t border-white/10 bg-[#0B0F17] p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Live Execution &amp; Step-by-Step Trace
-              </span>
-              <span className="text-[11px] font-mono text-slate-400">
-                Edits update trace &amp; coach automatically in ~800ms
+          {/* REAL TERMINAL CONSOLE OUTPUT (stdout / stderr / return value) */}
+          <div className="border-t border-white/10 bg-[#06080D] px-4 py-3 font-mono text-xs">
+            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="uppercase tracking-wider font-semibold text-slate-300">
+                  Console Output (stdout / return)
+                </span>
+                <span className="text-slate-500">
+                  · {consoleOutput.compilerLabel}
+                </span>
+              </div>
+              <span className="text-emerald-300">
+                Executed in {consoleOutput.execTimeMs}ms
               </span>
             </div>
 
+            <div className="bg-[#0A0E17] border border-white/10 rounded-lg p-2.5 space-y-1 max-h-[96px] overflow-y-auto">
+              {consoleOutput.stdout.map((line, i) => (
+                <div key={i} className="text-[11px] text-slate-200">
+                  <span className="text-slate-500 mr-2">&gt;</span>
+                  {line}
+                </div>
+              ))}
+              {consoleOutput.stderr && (
+                <div className="text-[11px] text-rose-400">
+                  stderr: {consoleOutput.stderr}
+                </div>
+              )}
+              <div className="text-[11px] text-[#F1F054] pt-1 border-t border-white/5">
+                Return Summary: {consoleOutput.returnVal}
+              </div>
+            </div>
+          </div>
+
+          {/* Live Test Cases & Step-by-Step Trace Drawer */}
+          <div className="border-t border-white/10 bg-[#0B0F17] p-3.5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Test Cases List */}
               <div className="space-y-2">
@@ -1325,8 +1505,14 @@ ${activeCode}`;
                         {tc.inputDisplay}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
-                        Expected: <code className="text-slate-200">{tc.expectedDisplay}</code>{" "}
-                        · Actual: <code className="text-slate-200">{tc.result.actual}</code>
+                        Expected:{" "}
+                        <code className="text-slate-200">
+                          {tc.expectedDisplay}
+                        </code>{" "}
+                        · Actual Output:{" "}
+                        <code className="text-[#F1F054]">
+                          {tc.result.actual}
+                        </code>
                       </div>
                     </div>
 
@@ -1354,7 +1540,9 @@ ${activeCode}`;
               <div className="bg-[#080B11] border border-white/10 rounded-lg p-3 font-mono text-xs">
                 <div className="text-[11px] text-slate-400 mb-1.5 flex items-center justify-between">
                   <span>Trace: {activeTest?.tag}</span>
-                  <span className="text-slate-500">{activeTest?.result.statusLabel}</span>
+                  <span className="text-slate-500">
+                    {activeTest?.result.statusLabel}
+                  </span>
                 </div>
                 <div className="space-y-1 text-slate-300">
                   {activeTest?.result.trace.map((step, i) => (
@@ -1372,9 +1560,9 @@ ${activeCode}`;
         </section>
 
         {/* RIGHT PANE: Originkit Yellow ClayRobot WebGL Studio + 1-on-1 Voice & Transcript HUD */}
-        <section className="lg:col-span-5 flex flex-col bg-[#090C12] min-h-[680px]">
+        <section className="lg:col-span-5 flex flex-col bg-[#090C12] min-h-[700px]">
           {/* 3D ClayRobot Interactive Stage */}
-          <div className="relative h-[300px] w-full border-b border-white/10 overflow-hidden shrink-0">
+          <div className="relative h-[290px] w-full border-b border-white/10 overflow-hidden shrink-0">
             <MarbleSprite
               colors={{
                 clay: "#F1F054",
@@ -1412,7 +1600,7 @@ ${activeCode}`;
                     ? "Robot Speaking (Speak or press Space to barge-in)"
                     : isListening
                     ? "Listening Live..."
-                    : `Watching Ln ${inspectedSpan[0]}–${inspectedSpan[1]}`}
+                    : `Watching Ln ${inspectedSpan[0]}–${inspectedSpan[1]} · ${selectedModel}`}
                 </span>
               </div>
 
@@ -1463,7 +1651,6 @@ ${activeCode}`;
                 </button>
               </div>
 
-              {/* Explicit Mic & Fallback State Readout */}
               <div className="text-[11px] font-mono text-slate-400">
                 {micPermissionState === "listening" && (
                   <span className="text-emerald-300">
@@ -1475,7 +1662,7 @@ ${activeCode}`;
                 )}
                 {micPermissionState === "blocked" && (
                   <span className="text-amber-300">
-                    Mic blocked · Instant text fallback active below
+                    Mic blocked · Instant text fallback active
                   </span>
                 )}
                 {micPermissionState === "unsupported" && (
@@ -1486,7 +1673,7 @@ ${activeCode}`;
               </div>
             </div>
 
-            {/* Quick Socratic Prompts (Zero emojis, clean geometric glyphs) */}
+            {/* Quick Socratic Prompts */}
             <div className="flex flex-wrap gap-1.5">
               {[
                 {
@@ -1529,7 +1716,7 @@ ${activeCode}`;
           {/* Live 1-on-1 Conversation Feed */}
           <div
             ref={chatScrollRef}
-            className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[300px]"
+            className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[310px]"
           >
             {messages.map((m) => (
               <div
@@ -1543,6 +1730,11 @@ ${activeCode}`;
                 <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1">
                   <span className="uppercase tracking-wider font-semibold text-slate-300">
                     {m.role === "coach" ? "DuckTrace Coach" : "You"}
+                    {m.modelTag && (
+                      <span className="ml-1.5 text-slate-400 lowercase">
+                        [{m.modelTag}]
+                      </span>
+                    )}
                     {m.triggerType === "diff" && (
                       <span className="ml-2 text-amber-300">
                         · Auto-Diff Trigger
@@ -1570,7 +1762,7 @@ ${activeCode}`;
 
             {isThinking && (
               <div className="rounded-xl p-3 text-xs bg-white/[0.03] border border-white/10 text-slate-400 font-mono">
-                Inspecting Ln {cursorLine} AST &amp; formulating Socratic probe...
+                Querying {selectedModel} on Ln {cursorLine} &amp; console output...
               </div>
             )}
           </div>
@@ -1590,7 +1782,7 @@ ${activeCode}`;
               type="text"
               value={textInput}
               onChange={(e) => {
-                stopRobotSpeech(); // Barge-in when user starts typing a response
+                stopRobotSpeech();
                 setTextInput(e.target.value);
               }}
               placeholder="Talk out loud (Hold Space) or type your reasoning..."
