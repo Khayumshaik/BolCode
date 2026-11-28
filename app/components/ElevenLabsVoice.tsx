@@ -83,10 +83,9 @@ function ElevenLabsVoiceInner({
   const callbacksRef = useRef({ onStatusChange, onTranscript });
   callbacksRef.current = { onStatusChange, onTranscript };
 
-  const reportStatus = useCallback((nextStatus: ElevenLabsVoiceStatus) => {
-    setStatus(nextStatus);
-    callbacksRef.current.onStatusChange?.(nextStatus);
-  }, []);
+  useEffect(() => {
+    callbacksRef.current.onStatusChange?.(status);
+  }, [status]);
 
   const handleMessage = useCallback((payload: unknown) => {
     const transcript = readTranscript(payload);
@@ -98,22 +97,19 @@ function ElevenLabsVoiceInner({
   const handleConnect = useCallback(() => {
     busyRef.current = false;
     setError("");
-    reportStatus("live");
-  }, [reportStatus]);
+    setStatus("live");
+  }, []);
 
   const handleDisconnect = useCallback(() => {
     busyRef.current = false;
-    reportStatus("idle");
-  }, [reportStatus]);
+    setStatus((prev) => (prev === "error" ? "error" : "idle"));
+  }, []);
 
-  const handleError = useCallback(
-    (reason: unknown) => {
-      busyRef.current = false;
-      setError(getErrorMessage(reason));
-      reportStatus("error");
-    },
-    [reportStatus],
-  );
+  const handleError = useCallback((reason: unknown) => {
+    busyRef.current = false;
+    setError(getErrorMessage(reason));
+    setStatus("error");
+  }, []);
 
   const conversation = useConversation({
     onConnect: handleConnect,
@@ -126,29 +122,28 @@ function ElevenLabsVoiceInner({
     if (conversation.status === "connected") {
       busyRef.current = false;
       setError("");
-      reportStatus("live");
+      setStatus("live");
     } else if (conversation.status === "connecting") {
-      reportStatus("connecting");
+      setStatus("connecting");
     } else if (conversation.status === "error") {
       busyRef.current = false;
-      setError(conversation.message || "The ElevenLabs voice session encountered an error.");
-      reportStatus("error");
+      setError(
+        conversation.message ||
+          "The ElevenLabs voice session encountered an error.",
+      );
+      setStatus("error");
     } else if (conversation.status === "disconnected") {
       busyRef.current = false;
-      setStatus((prev) => {
-        if (prev === "error") return "error";
-        callbacksRef.current.onStatusChange?.("idle");
-        return "idle";
-      });
+      setStatus((prev) => (prev === "error" ? "error" : "idle"));
     }
-  }, [conversation.status, conversation.message, reportStatus]);
+  }, [conversation.status, conversation.message]);
 
   async function startSession() {
     if (busyRef.current) return;
 
     busyRef.current = true;
     setError("");
-    reportStatus("connecting");
+    setStatus("connecting");
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -196,7 +191,7 @@ function ElevenLabsVoiceInner({
     } catch (reason) {
       busyRef.current = false;
       setError(getErrorMessage(reason));
-      reportStatus("error");
+      setStatus("error");
     }
   }
 
@@ -205,14 +200,14 @@ function ElevenLabsVoiceInner({
 
     busyRef.current = true;
     setError("");
-    reportStatus("ending");
+    setStatus("ending");
 
     try {
       conversation.endSession();
     } catch (reason) {
       busyRef.current = false;
       setError(getErrorMessage(reason));
-      reportStatus("error");
+      setStatus("error");
     }
   }
 
