@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 
-const FREE_LLM_URL = "http://127.0.0.1:31415/v1/chat/completions";
-const FREE_LLM_KEY =
-  process.env.FREELLM_API_KEY ||
-  "freellmapi-52763ce4dd27b652fb063e8c524dcd65924337bacb42df66";
+export const runtime = "nodejs";
+
+type HistoryTurn = {
+  role: "user" | "assistant";
+  content: string;
+};
 
 interface CoachRequestBody {
   message?: string;
@@ -14,206 +16,151 @@ interface CoachRequestBody {
   problemPrompt?: string;
   model?: string;
   lastOutput?: string;
+  history?: unknown;
 }
 
-function buildCodeAwareSocraticFallback(body: CoachRequestBody): string {
-  const code = body.code || "";
-  const ln = body.cursorLine || 2;
-  const lines = code.split("\n");
-  const activeLineText = (lines[ln - 1] || "").trim();
-  const title = (body.problemTitle || "").toLowerCase();
+function offlineReply(message: string, title: string, code: string): string {
+  const wantsToStart = /\b(start|begin|help)\b/i.test(message);
+  const isSubarray = /subarray|kadane/i.test(title);
+  const hasZeroClamp = /(?:Math\.)?max\s*\(\s*0\s*,/i.test(code);
 
-  if (title.includes("subarray") || title.includes("kadane")) {
-    const fixedInit =
-      code.includes("-Infinity") ||
-      code.includes("nums[0]") ||
-      code.includes("float('-inf')") ||
-      code.includes("INT_MIN");
-    const stillClampsZero =
-      code.includes("Math.max(0,") || code.includes("max(0,");
-
-    if (fixedInit && stillClampsZero) {
-      return `Good catch updating \`best\` on Ln 2! Look at Ln 5 though: \`curr\` still clamps at \`0\` via \`max(0, curr + n)\`—what happens if you compare \`n\` against \`curr + n\` instead?`;
-    }
-    if (fixedInit && !stillClampsZero) {
-      return `Spot on—removing the zero clamp on Ln ${ln} fixes the all-negative input \`[-4, -2, -7]\` and outputs \`-2\` in O(n) time. How would you track the start and end indices of that maximum subarray?`;
-    }
-    return `Look at Ln 2 and Ln 5 (\`${
-      activeLineText || "curr = Math.max(0, curr + n)"
-    }\`): clamping at \`0\` assumes an empty subarray is allowed. What does your code output when every number in \`nums\` is negative, like \`[-4, -2, -7]\`?`;
+  if (wantsToStart && isSubarray && hasZeroClamp) {
+    return "Absolutely—let’s start with the all-negative case, [-4, -2, -7]. The zero-clamp discards each negative running sum, but the correct answer for a non-empty subarray is -2. After reading -4, what should the running sum be?";
   }
 
-  if (title.includes("two sum")) {
-    if (code.includes("Map") || code.includes("seen") || code.includes("{}")) {
-      return `Nice O(n) hash map approach around Ln ${ln}! Do you insert \`nums[i]\` into the map before or after checking for \`target - nums[i]\`, and why does that prevent self-reuse?`;
-    }
-    if (code.includes("i + 1") || code.includes("i+1") || code.includes("i !== j")) {
-      return `Fixing the inner loop bound on Ln ${ln} stops \`[0, 0]\` self-reuse! Right now two nested loops run in O(n²)—what data structure can check the complement in O(1)?`;
-    }
-    return `On Ln ${ln} (\`${
-      activeLineText || "for (let j = 0; ...)"
-    }\`), \`j\` starts at \`0\` while \`i\` is \`0\`. What does your code output when \`nums = [3, 2, 4]\` and \`target = 6\`?`;
-  }
-
-  if (title.includes("parentheses")) {
-    if (
-      code.includes("stack.length === 0") ||
-      code.includes("!stack.length") ||
-      code.includes("not stack")
-    ) {
-      return `Checking that the stack is empty at the end fixes the unclosed opener trap in O(n) time! What is the worst-case space complexity if the input is all opening brackets?`;
-    }
-    return `Tracing Ln ${ln}: if the input is \`"((("\`, every character is pushed onto \`stack\`. Why does returning \`true\` on the final line fail here?`;
-  }
-
-  if (title.includes("interval")) {
-    if (code.includes("Math.max") || code.includes("max(")) {
-      return `Using \`Math.max(prev[1], intervals[i][1])\` on Ln ${ln} preserves nested intervals like \`[[1,10],[2,5]]\`! What step dominates the time complexity now?`;
-    }
-    return `Look at Ln ${ln} (\`${
-      activeLineText || "prev[1] = intervals[i][1]"
-    }\`): when \`[1, 10]\` overlaps with \`[2, 5]\`, overwriting \`prev[1]\` shrinks the end bound from \`10\` to \`5\`. How should you merge the two end bounds?`;
-  }
-
-  return `I am watching Ln ${ln} (\`${
-    activeLineText || "current block"
-  }\`). Walk me through what output that line produces on a boundary input.`;
+  return "I couldn’t reach the configured model, so this is offline guidance rather than a live model reply. Check the model connection and try again.";
 }
 
 export async function POST(req: Request) {
   const startedAt = Date.now();
-  let body: CoachRequestBody = {};
 
+  let body: CoachRequestBody;
   try {
-    body = await req.json();
+    body = (await req.json()) as CoachRequestBody;
   } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON payload" },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
   }
 
-  const {
-    message = "Check my current code and ask a Socratic question.",
-    code = "",
-    language = "javascript",
-    cursorLine = 2,
-    problemTitle = "Maximum Subarray (Kadane's)",
-    problemPrompt = "",
-    model = "auto:fast",
-    lastOutput = "",
-  } = body;
+  const message =
+    typeof body.message === "string" ? body.message.trim().slice(0, 3000) : "";
 
-  const codeLines = code.split("\n");
-  const currentLineContent = (codeLines[cursorLine - 1] || "").trim();
+  if (!message) {
+    return NextResponse.json({ error: "A message is required" }, { status: 400 });
+  }
 
-  const systemPrompt = `You are DuckTrace, an elite 1-on-1 Socratic pair-programming interviewer (Scalar x Wispr Flow).
-Rules:
-1. Keep your reply under 2 short spoken sentences (maximum 42 words).
-2. Never give away the full solution code.
-3. Explicitly cite the developer's active line (Ln ${cursorLine}: \`${currentLineContent}\`) or their latest console output.
-4. End with one sharp Socratic question about an edge case, invariant, or time/space complexity.
+  const code = typeof body.code === "string" ? body.code.slice(0, 12000) : "";
+  const language =
+    typeof body.language === "string" ? body.language : "javascript";
+  const title =
+    typeof body.problemTitle === "string" ? body.problemTitle : "Coding problem";
+  const prompt =
+    typeof body.problemPrompt === "string"
+      ? body.problemPrompt.slice(0, 3000)
+      : "";
+  const lastOutput =
+    typeof body.lastOutput === "string" ? body.lastOutput.slice(0, 2500) : "";
+  const cursorLine = Math.max(1, Math.floor(Number(body.cursorLine) || 1));
+  const lineText = (code.split("\n")[cursorLine - 1] || "").trim();
 
-Problem: ${problemTitle}
-Description: ${problemPrompt}
+  const rawHistory = Array.isArray(body.history) ? body.history : [];
+  const history: HistoryTurn[] = rawHistory.slice(-8).flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+
+    const turn = item as Record<string, unknown>;
+    if (turn.role !== "user" && turn.role !== "assistant") return [];
+    if (typeof turn.content !== "string") return [];
+
+    return [{ role: turn.role, content: turn.content.slice(0, 1200) }];
+  });
+
+  const systemPrompt = `You are DuckTrace, a natural, thoughtful pair-programming partner.
+
+Conversation rules:
+- Respond to what the user actually said before teaching.
+- If they say “help,” “start,” or “just start,” take initiative and give one useful next step. Do not ask them to restate their request.
+- Use the conversation history and build on it. Do not repeat your previous response or opening.
+- Explain one idea clearly in plain language.
+- Ask at most one focused question, and only when it helps. Do not force a question onto every reply.
+- Mention a line number only when it is relevant to the current code. Do not claim you detected an AST or are watching a line if you did not.
+- Do not claim code was compiled or executed unless the supplied output supports that claim.
+- Keep replies conversational and concise, usually 2–4 sentences.
+
+Current problem: ${title}
+Problem statement: ${prompt}
 Language: ${language}
-Active Cursor Line: Ln ${cursorLine}
-Latest Console Output: ${lastOutput || "Not run yet"}
-Developer Code:
+Cursor: Ln ${cursorLine}: ${lineText || "(no text on this line)"}
+Output shown by the app: ${lastOutput || "No output supplied"}
+Current code:
 ${code}`;
 
-  // 1. Try local FreeLLMAPI daemon with the selected model
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2400);
+  const configuredBaseUrl = process.env.LLM_BASE_URL?.replace(/\/+$/, "");
+  const apiKey = process.env.LLM_API_KEY;
+  const model =
+    typeof body.model === "string" && body.model.trim()
+      ? body.model.trim().slice(0, 100)
+      : process.env.LLM_MODEL || "auto:fast";
 
-    const localRes = await fetch(FREE_LLM_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${FREE_LLM_KEY}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: message },
-        ],
-        temperature: 0.4,
-        max_tokens: 110,
-      }),
-      signal: controller.signal,
+  const useOfflineReply = () =>
+    NextResponse.json({
+      reply: offlineReply(message, title, code),
+      source: "offline-guidance",
+      model: null,
+      fallback: true,
+      latencyMs: Date.now() - startedAt,
     });
 
-    clearTimeout(timeout);
-
-    if (localRes.ok) {
-      const data = await localRes.json();
-      const reply = data?.choices?.[0]?.message?.content?.trim();
-      const resolvedModel = data?.model || model;
-      if (reply) {
-        return NextResponse.json({
-          reply,
-          source: `freellmapi (${resolvedModel})`,
-          latencyMs: Date.now() - startedAt,
-        });
-      }
-    }
-  } catch {
-    // Proceed to cloud LLM fallback
+  if (!configuredBaseUrl) {
+    return useOfflineReply();
   }
 
-  // 2. Cloud OpenAI-compatible fallback (works on Vercel deployments)
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3200);
-
-    const cloudModelMap: Record<string, string> = {
-      "auto:fast": "openai-fast",
-      auto: "openai-large",
-      "claude-3-7-sonnet": "claude-hybridspace",
-      "gpt-4o": "openai-large",
-      "gemini-2.5-flash": "gemini",
-      "deepseek-r1": "deepseek-reasoning",
-    };
-
-    const cloudRes = await fetch("https://text.pollinations.ai/openai", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: cloudModelMap[model] || "openai-fast",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: message },
-        ],
-        temperature: 0.4,
-      }),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeout);
-
-    if (cloudRes.ok) {
-      const data = await cloudRes.json();
-      const reply = data?.choices?.[0]?.message?.content?.trim();
-      if (reply) {
-        return NextResponse.json({
-          reply,
-          source: model,
-          latencyMs: Date.now() - startedAt,
-        });
+    const response = await fetch(
+      `${configuredBaseUrl}/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            ...history,
+            { role: "user", content: message },
+          ],
+          temperature: 0.6,
+          max_tokens: 200,
+        }),
+        signal: controller.signal,
       }
-    }
-  } catch {
-    // Proceed to deterministic AST fallback
-  }
+    );
 
-  const fallbackReply = buildCodeAwareSocraticFallback(body);
-  return NextResponse.json({
-    reply: fallbackReply,
-    source: `${model} (AST Engine)`,
-    latencyMs: Date.now() - startedAt,
-  });
+    if (!response.ok) {
+      throw new Error(`Model request failed with status ${response.status}`);
+    }
+
+    const data = await response.json();
+    const reply = data?.choices?.[0]?.message?.content;
+
+    if (typeof reply !== "string" || !reply.trim()) {
+      throw new Error("Model returned an empty reply");
+    }
+
+    return NextResponse.json({
+      reply: reply.trim(),
+      source: "configured-model",
+      model: typeof data.model === "string" ? data.model : model,
+      fallback: false,
+      latencyMs: Date.now() - startedAt,
+    });
+  } catch (error) {
+    console.error("[coach] Configured model request failed:", error);
+    return useOfflineReply();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
