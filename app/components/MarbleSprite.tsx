@@ -11,7 +11,7 @@ const DEFAULT_BACKGROUND = {
     top: "#909EA9",
     bottom: "#CCD0D3",
     shadow: "#2E4D6A",
-    shadowDepth: 100,
+    shadowDepth: 24,
 }
 const DEFAULT_COLORS = {
     clay: "#F1F054",
@@ -42,7 +42,7 @@ const DEFAULTS = {
     walkSpeed: 3.3,
     wave: true,
     scale: 48,
-    animate: true,
+    animate: false,
     delay: 0.2,
     glance: 7,
     blink: true,
@@ -124,9 +124,13 @@ export interface ClayRobotAdvanced {
     occlusion?: number
     eyeGlow?: number
     gradientCurve?: number
+    restX?: number
+    restY?: number
+    roll?: number
+    [key: string]: unknown
 }
 export interface ClayRobotProps {
-    background?: ClayRobotBackground
+    background?: ClayRobotBackground | string
     colors?: ClayRobotColors
     scale?: number
     placement?: ClayRobotPlacement
@@ -137,9 +141,17 @@ export interface ClayRobotProps {
     walk?: boolean
     walkSpeed?: number
     wave?: boolean
-    blink?: boolean
+    blink?: boolean | number
     advanced?: ClayRobotAdvanced
     style?: CSSProperties
+    // Backward-compatible props so existing page.tsx never errors:
+    spriteColor?: string
+    follow?: "page" | "frame" | "off"
+    reach?: number
+    lean?: number
+    float?: number
+    frost?: number
+    face?: "eyes" | "none"
     [key: string]: unknown
 }
 
@@ -637,41 +649,51 @@ function landPose(l: number): { lift: number; squash: number; done: boolean } {
 }
 
 function __OriginkitBase_ClayRobot({
-    background = { top: "#909EA9", bottom: "#CCD0D3", shadow: "#2E4D6A", shadowDepth: 24 },
-    colors = { clay: "#F1F054", eyes: "#FFFFFF", visor: "#22225E" },
+    background = DEFAULT_BACKGROUND,
+    colors = DEFAULT_COLORS,
     scale = DEFAULTS.scale,
-    placement = { x: 0, y: 0, tilt: 0, angle: 0 },
+    placement = DEFAULT_PLACEMENT,
     animate = DEFAULTS.animate,
     delay = DEFAULTS.delay,
-    response = { hop: 6, track: "page", headTurn: 7, eyeTravel: 6, followSpeed: 6 },
+    response = DEFAULT_RESPONSE,
     walk = DEFAULTS.walk,
     walkSpeed = DEFAULTS.walkSpeed,
     wave = DEFAULTS.wave,
     glance = DEFAULTS.glance,
     blink = DEFAULTS.blink,
-    advanced = {
-        eyeGlow: 0.6,
-        sunAngle: 90,
-        occlusion: 1,
-        skyStrength: 1,
-        sunStrength: 1,
-        sunElevation: 25,
-        gradientCurve: 1.3,
-        cameraDistance: 30,
-        shadowSoftness: 6,
-    },
+    advanced = DEFAULT_ADVANCED,
     style,
 }: ClayRobotProps) {
-    const normalizedScale = scale > 70 ? Math.round(scale * 0.52) : scale
-    const bgc = { ...DEFAULT_BACKGROUND, ...background }
+    // Normalize scale if old orb scale (75-96) is passed from page.tsx
+    const normalizedScale = scale > 65 ? Math.round(scale * 0.56) : scale
+    const bgc =
+        typeof background === "object" && background !== null
+            ? { ...DEFAULT_BACKGROUND, ...background }
+            : DEFAULT_BACKGROUND
     const col = { ...DEFAULT_COLORS, ...colors }
     const place = { ...DEFAULT_PLACEMENT, ...placement }
     const resp = { ...DEFAULT_RESPONSE, ...response }
     const adv = { ...DEFAULT_ADVANCED, ...advanced }
+    const blinkEnabled = typeof blink === "number" ? blink > 0 : Boolean(blink ?? true)
+
     const hostRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const [failed, setFailed] = useState(false)
-    const live = { bgc, col, place, resp, adv, scale: normalizedScale, animate, delay, walk, walkSpeed, wave, glance, blink }
+    const live = {
+        bgc,
+        col,
+        place,
+        resp,
+        adv,
+        scale: normalizedScale,
+        animate,
+        delay,
+        walk,
+        walkSpeed,
+        wave,
+        glance,
+        blink: blinkEnabled,
+    }
     const propsRef = useRef(live)
     propsRef.current = live
     const wakeRef = useRef<() => void>(() => {})
@@ -1406,7 +1428,7 @@ function __OriginkitBase_ClayRobot({
                 position: "relative",
                 width: "100%",
                 height: "100%",
-                aspectRatio: `${REF_W} / ${REF_H}`,
+                borderRadius: "20px",
                 overflow: "hidden",
                 background: `linear-gradient(180deg, ${stops})`,
                 touchAction: "pan-y",
@@ -1444,3 +1466,5 @@ const __originkitPresetProps: ClayRobotProps = {
 export default function ClayRobot(props: ClayRobotProps) {
     return <__OriginkitBase_ClayRobot {...__originkitPresetProps} {...props} />
 }
+
+
