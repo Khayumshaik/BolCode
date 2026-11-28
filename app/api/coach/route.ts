@@ -8,45 +8,110 @@ type HistoryItem = {
   content: string;
 };
 
+type ScenarioItem = {
+  topic: "operator" | "loop" | "condition" | "general";
+  en: string;
+  hi: string;
+};
+
+const SCENARIOS: ScenarioItem[] = [
+  {
+    topic: "operator",
+    en: "Imagine you are building a UPI payment check: a transaction succeeds only if the wallet balance is at least the bill amount AND the entered PIN matches the saved PIN. Which operators would you use for those two checks?",
+    hi: "Imagine karo tum UPI app bana rahe ho: payment tabhi pass hona chahiye jab wallet balance bill amount se zyada ya barabar ho, aur PIN sahi ho. Yahan kaunse do operators use honge?",
+  },
+  {
+    topic: "operator",
+    en: "Picture a Swiggy checkout screen: delivery is free if the cart total is 199 rupees or more, otherwise a 40-rupee fee is added. Which comparison and arithmetic operators handle that bill calculation?",
+    hi: "Swiggy checkout socho: agar cart total 199 rupees ya usse zyada hai toh delivery free, warna 40 rupees fee add hogi. Yahan kaunse comparison aur math operators lagenge?",
+  },
+  {
+    topic: "general",
+    en: "Think of a cricket over tracker: every legal delivery adds 1 to the ball count, and every 6th ball starts a new over. Which math operator helps you check if the ball count divides cleanly by 6?",
+    hi: "Ek cricket over counter scenario lo: har valid ball pe count 1 badhta hai, aur jab count 6 pe pahuche toh over complete ho jata hai. Remainder check karne ke liye kaunsa operator kaam aayega?",
+  },
+  {
+    topic: "condition",
+    en: "Picture a college exam rule requiring at least 75 percent attendance. If a student has exactly 75 percent, why would using greater-than fail them, and which operator fixes it?",
+    hi: "Engineering college ka 75 percent attendance rule socho: agar kisi student ki exact 75.0 percent hai, toh sirf greater-than lagane se woh fail kyun hoga aur kaunsa operator sahi hai?",
+  },
+  {
+    topic: "loop",
+    en: "Imagine a food delivery cart with 5 items and you need the total bill. How would a loop visit each item one by one, and which operator adds each price into your running total?",
+    hi: "Socho Swiggy cart mein 5 items hain aur tumhe total bill nikalna hai. Har item ki price ek-ek karke total mein add karne ke liye kaunsa loop aur assignment operator use karoge?",
+  },
+  {
+    topic: "general",
+    en: "Think of an IRCTC Tatkal booking queue with 10 seats left: every confirmed passenger reduces available seats by 1, and booking must stop the moment seats hit 0. Which loop condition keeps seats from going negative?",
+    hi: "IRCTC Tatkal queue socho jisme 10 seats bachi hain: har booking pe 1 seat kam hoti hai, aur 0 hote hi booking rukni chahiye. Seats ko negative jaane se rokne ke liye kaunsi condition lagayenge?",
+  },
+  {
+    topic: "general",
+    en: "Imagine a Hyderabad Metro smart card gate: the gate opens only if card balance is at least 15 rupees AND the card is not expired. How would you combine those two checks in one condition?",
+    hi: "Hyderabad Metro gate socho: gate tabhi khulega jab card balance kam se kam 15 rupees ho AUR card expired na ho. Dono checks ko ek condition mein kaise jodoge?",
+  },
+];
+
+function pickFreshScenario(
+  topic: ScenarioItem["topic"] | null,
+  history: HistoryItem[],
+  hinglish: boolean,
+): string {
+  const pastText = history.map((h) => h.content.toLowerCase()).join(" ");
+
+  const matchesTopic = topic
+    ? SCENARIOS.filter((s) => s.topic === topic)
+    : SCENARIOS;
+
+  const unseenInTopic = matchesTopic.filter(
+    (s) => !pastText.includes(s.en.slice(0, 32).toLowerCase()) &&
+           !pastText.includes(s.hi.slice(0, 32).toLowerCase()),
+  );
+
+  const unseenAny = SCENARIOS.filter(
+    (s) => !pastText.includes(s.en.slice(0, 32).toLowerCase()) &&
+           !pastText.includes(s.hi.slice(0, 32).toLowerCase()),
+  );
+
+  const chosen =
+    unseenInTopic[0] ||
+    unseenAny[0] ||
+    SCENARIOS[history.length % SCENARIOS.length];
+
+  return hinglish ? chosen.hi : chosen.en;
+}
+
 function instantLocalFallback(
   message: string,
   language: string,
   problemTitle: string,
   cursorLine: number,
   hinglish: boolean,
+  history: HistoryItem[],
 ): string {
   const q = message.toLowerCase();
   const wantsPractice =
     q.includes("question") ||
     q.includes("practice") ||
     q.includes("scenario") ||
+    q.includes("another") ||
+    q.includes("next") ||
     q.includes("problem") ||
     q.includes("quiz") ||
     q.includes("challenge") ||
     q.includes("test me");
 
-  if (wantsPractice && q.includes("operator")) {
-    return hinglish
-      ? "Imagine karo tum UPI app bana rahe ho: payment tabhi pass hona chahiye jab wallet balance bill amount se zyada ya barabar ho, aur PIN sahi ho. Yahan kaunse do operators use honge—aur agar balance bilkul equal hua toh kya hoga?"
-      : "Imagine you are building a UPI payment check: a transaction succeeds only if the wallet balance is at least the bill amount AND the entered PIN matches the saved PIN. Which operators would you use for those two checks?";
-  }
-
-  if (wantsPractice && (q.includes("loop") || q.includes("array"))) {
-    return hinglish
-      ? "Socho Swiggy cart mein 5 items hain aur tumhe total bill nikalna hai. Har item ki price ek-ek karke total mein add karne ke liye kaunsa loop aur kaunsa assignment operator use karoge?"
-      : "Imagine a food delivery cart with 5 items and you need the total bill. How would a loop visit each item one by one, and which operator adds each price into your running total?";
-  }
-
-  if (wantsPractice && (q.includes("if") || q.includes("condition"))) {
-    return hinglish
-      ? "Engineering college ka 75 percent attendance rule socho: agar attendance 75 se kam hai toh hall ticket block, warna allow. Agar kisi student ki exact 75.0 percent hai, toh kaunsa comparison operator sahi kaam karega?"
-      : "Picture a college exam rule requiring at least 75 percent attendance. If a student has exactly 75 percent, why would using greater-than fail them, and which operator fixes it?";
-  }
-
   if (wantsPractice) {
-    return hinglish
-      ? "Ek cricket over counter scenario lo: har valid ball pe count 1 badhta hai, aur jab count 6 pe pahuche toh over complete ho jata hai. Remainder check karke naya over start karne ke liye kaunsa operator kaam aayega?"
-      : "Think of a cricket over tracker: every legal delivery adds 1 to the ball count, and every 6th ball starts a new over. Which math operator helps you check if the ball count divides cleanly by 6?";
+    if (q.includes("operator")) {
+      return pickFreshScenario("operator", history, hinglish);
+    }
+    if (q.includes("loop") || q.includes("array")) {
+      return pickFreshScenario("loop", history, hinglish);
+    }
+    if (q.includes("if") || q.includes("condition")) {
+      return pickFreshScenario("condition", history, hinglish);
+    }
+    return pickFreshScenario(null, history, hinglish);
   }
 
   if (q.includes("operator")) {
@@ -92,12 +157,11 @@ function instantLocalFallback(
 
 async function callGeminiFast(
   apiKey: string,
-  modelId: string,
   systemInstruction: string,
   contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>,
 ): Promise<string | null> {
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -106,11 +170,11 @@ async function callGeminiFast(
         contents,
         generationConfig: {
           maxOutputTokens: 170,
-          temperature: 0.4,
+          temperature: 0.55,
           thinkingConfig: { thinkingBudget: 0 },
         },
       }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(2_500),
     },
   ).catch(() => null);
 
@@ -141,9 +205,9 @@ async function callCloudflareFast(
           { role: "user", content: message },
         ],
         max_tokens: 170,
-        temperature: 0.4,
+        temperature: 0.55,
       }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(2_500),
     },
   ).catch(() => null);
 
@@ -183,7 +247,7 @@ export async function POST(request: Request) {
               (item as HistoryItem).role === "assistant") &&
             typeof (item as HistoryItem).content === "string",
         )
-        .slice(-4)
+        .slice(-6)
     : [];
 
   const langStyle = hinglish
@@ -193,8 +257,8 @@ export async function POST(request: Request) {
   const systemInstruction = `You are DuckTrace, a voice-first coding tutor for ${language}.
 ${langStyle}
 - NEVER read raw code syntax, brackets, or semicolons aloud because the student is listening via Speech-to-Speech.
-- When asked for a practice question or quiz on a topic (like operators, loops, conditions, or arrays), give a relatable everyday Indian real-world scenario (e.g., UPI payments, Swiggy/Zomato delivery fees, 75% college attendance, cricket overs) and ask the student which logic or operator solves it.
-- When explaining a concept or debugging ${problemTitle} (${problemPrompt}) around line ${cursorLine}, use a simple real-world analogy in 2-3 short spoken sentences with zero markdown symbols.
+- When asked for a practice question, scenario, or another scenario, give a brand-new relatable everyday Indian real-world scenario (different from any scenario already in the conversation history) and ask which logic or operator solves it.
+- Keep replies to 2-3 short spoken sentences with zero markdown symbols.
 
 Current Editor Code (for context only, do not read verbatim):
 ${code}`;
@@ -212,19 +276,11 @@ ${code}`;
       { role: "user" as const, parts: [{ text: message }] },
     ];
 
-    const geminiReply =
-      (await callGeminiFast(
-        geminiKey,
-        "gemini-2.5-flash",
-        systemInstruction,
-        contents,
-      )) ||
-      (await callGeminiFast(
-        geminiKey,
-        "gemini-2.0-flash",
-        systemInstruction,
-        contents,
-      ));
+    const geminiReply = await callGeminiFast(
+      geminiKey,
+      systemInstruction,
+      contents,
+    );
 
     if (geminiReply) {
       return NextResponse.json({
@@ -262,6 +318,7 @@ ${code}`;
     problemTitle,
     cursorLine,
     hinglish,
+    rawHistory,
   );
   return NextResponse.json({
     reply: fallbackReply,
