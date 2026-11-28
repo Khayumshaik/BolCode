@@ -531,7 +531,7 @@ export default function DuckTraceStudioPage() {
           role: transcript.role,
           text,
           lineRef: transcript.role === "user" ? `Ln ${cursorLine}` : undefined,
-          modelTag: transcript.role === "coach" ? "ElevenLabs agent" : undefined,
+          modelTag: transcript.role === "coach" ? "Voice coach" : undefined,
           triggerType: "voice",
           timestamp: "Voice",
         },
@@ -643,16 +643,16 @@ export default function DuckTraceStudioPage() {
   const codeLines = code.split("\n");
 
   const voiceStatusLabel = isThinking
-    ? "Text coach thinking"
-    : voiceStatus === "connecting"
-      ? "Connecting to ElevenLabs"
-      : voiceStatus === "live"
-        ? "ElevenLabs voice session active"
-        : voiceStatus === "ending"
-          ? "Ending voice session"
-          : voiceStatus === "error"
-            ? "ElevenLabs connection error"
-            : "Ready";
+  ? "Text coach thinking"
+  : voiceStatus === "connecting"
+    ? "Starting microphone"
+    : voiceStatus === "live"
+      ? "Recording voice question"
+      : voiceStatus === "ending"
+        ? "Processing voice turn"
+        : voiceStatus === "error"
+          ? "Voice turn needs attention"
+          : "Ready";
 
   const statusDotClass =
     isThinking || voiceStatus === "connecting"
@@ -889,9 +889,9 @@ export default function DuckTraceStudioPage() {
               />
 
               <p className="max-w-xl text-[11px] leading-5 text-slate-400">
-                Voice uses your ElevenLabs agent. Microphone audio goes to
-                ElevenLabs; challenge and code are sent when the session starts.
-                Restart the session after changing them to refresh its context.
+                Voice works one turn at a time: record a question, let Cloudflare transcribe
+                it, then play the coach&apos;s spoken reply. Each turn includes the current
+                challenge and code.
               </p>
             </div>
 

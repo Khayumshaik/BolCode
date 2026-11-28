@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ConversationProvider, useConversation } from "@elevenlabs/react";
+import { useEffect, useRef, useState } from "react";
 
+// Keep these export names temporarily because app/page.tsx imports them.
 export type ElevenLabsVoiceStatus =
   | "idle"
   | "connecting"
@@ -25,49 +25,37 @@ type ElevenLabsVoiceProps = {
   onTranscript?: (transcript: ElevenLabsTranscript) => void;
 };
 
-function getErrorMessage(reason: unknown) {
+type VoiceHistoryTurn = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await response.json().catch(() => ({}));
+
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+
+  return {};
+}
+
+function responseError(
+  data: Record<string, unknown>,
+  fallback: string,
+): string {
+  return typeof data.error === "string" && data.error.trim()
+    ? data.error
+    : fallback;
+}
+
+function errorMessage(reason: unknown): string {
   if (reason instanceof Error) return reason.message;
   if (typeof reason === "string") return reason;
-
-  if (typeof reason === "object" && reason !== null && "message" in reason) {
-    const message = (reason as { message?: unknown }).message;
-    if (typeof message === "string") return message;
-  }
-
-  return "The ElevenLabs voice session could not be started.";
+  return "The voice turn could not be completed. Please try again.";
 }
 
-function trimContext(value: string, limit: number) {
-  if (value.length <= limit) return value;
-  return `${value.slice(0, limit)}\n[context truncated]`;
-}
-
-function readTranscript(payload: unknown): ElevenLabsTranscript | null {
-  if (typeof payload !== "object" || payload === null) return null;
-
-  const record = payload as Record<string, unknown>;
-  const rawText = [record.message, record.text, record.content].find(
-    (value): value is string => typeof value === "string",
-  );
-  const text = rawText?.trim();
-
-  if (!text) return null;
-
-  const rawSource = record.source ?? record.role ?? record.speaker;
-  const source = typeof rawSource === "string" ? rawSource.toLowerCase() : "";
-
-  if (source === "user") {
-    return { role: "user", text };
-  }
-
-  if (source === "ai" || source === "assistant" || source === "agent") {
-    return { role: "coach", text };
-  }
-
-  return null;
-}
-
-function ElevenLabsVoiceInner({
+export default function ElevenLabsVoice({
   problemTitle,
   problemPrompt,
   language,
@@ -77,160 +65,280 @@ function ElevenLabsVoiceInner({
   onTranscript,
 }: ElevenLabsVoiceProps) {
   const [status, setStatus] = useState<ElevenLabsVoiceStatus>("idle");
+  const [phase, setPhase] = useState(
+    "Press Start, speak, then press Stop to send your question.",
+  );
   const [error, setError] = useState("");
-  const busyRef = useRef(false);
+  const [audioUrl, setAudioUrl] = useState("");
 
-  const callbacksRef = useRef({ onStatusChange, onTranscript });
-  callbacksRef.current = { onStatusChange, onTranscript };
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const audioUrlRef = useRef<string | null>(null);
+  const historyRef = useRef<VoiceHistoryTurn[]>([]);
 
   useEffect(() => {
-    callbacksRef.current.onStatusChange?.(status);
-  }, [status]);
+    onStatusChange?.(status);
+  }, [onStatusChange, status]);
 
-  const handleMessage = useCallback((payload: unknown) => {
-    const transcript = readTranscript(payload);
-    if (transcript) {
-      callbacksRef.current.onTranscript?.(transcript);
+  useEffect(() => {
+    return () => {
+      const recorder = recorderRef.current;
+
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      }
+
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+      }
+    };
+  }, []);
+
+  function clearPreviousAudio() {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
     }
-  }, []);
 
-  const handleConnect = useCallback(() => {
-    busyRef.current = false;
-    setError("");
-    setStatus("live");
-  }, []);
+    setAudioUrl("");
+  }
 
-  const handleDisconnect = useCallback(() => {
-    busyRef.current = false;
-    setStatus((prev) => (prev === "error" ? "error" : "idle"));
-  }, []);
-
-  const handleError = useCallback((reason: unknown) => {
-    busyRef.current = false;
-    setError(getErrorMessage(reason));
-    setStatus("error");
-  }, []);
-
-  const conversation = useConversation({
-    onConnect: handleConnect,
-    onDisconnect: handleDisconnect,
-    onError: handleError,
-    onMessage: handleMessage,
-  });
-
-  useEffect(() => {
-    if (conversation.status === "connected") {
-      busyRef.current = false;
-      setError("");
-      setStatus("live");
-    } else if (conversation.status === "connecting") {
-      setStatus("connecting");
-    } else if (conversation.status === "error") {
-      busyRef.current = false;
-      setError(
-        conversation.message ||
-          "The ElevenLabs voice session encountered an error.",
-      );
+  async function submitVoiceTurn(blob: Blob) {
+    if (!blob.size) {
+      setError("No audio was recorded. Please try again.");
+      setPhase("The recording was empty.");
       setStatus("error");
-    } else if (conversation.status === "disconnected") {
-      busyRef.current = false;
-      setStatus((prev) => (prev === "error" ? "error" : "idle"));
+      return;
     }
-  }, [conversation.status, conversation.message]);
 
-  async function startSession() {
-    if (busyRef.current) return;
-
-    busyRef.current = true;
+    setStatus("ending");
     setError("");
+    setPhase("Transcribing your question…");
+
+    try {
+      const formData = new FormData();
+      const extension = blob.type.includes("mp4")
+        ? "mp4"
+        : blob.type.includes("ogg")
+          ? "ogg"
+          : "webm";
+
+      formData.append("audio", blob, `ducktrace-recording.${extension}`);
+
+      const transcriptionResponse = await fetch("/api/voice/transcribe", {
+        method: "POST",
+        body: formData,
+      });
+
+      const transcriptionData = await readJson(transcriptionResponse);
+
+      if (!transcriptionResponse.ok) {
+        throw new Error(
+          responseError(
+            transcriptionData,
+            "Cloudflare could not transcribe the recording.",
+          ),
+        );
+      }
+
+      const question =
+        typeof transcriptionData.text === "string"
+          ? transcriptionData.text.trim()
+          : "";
+
+      if (!question) {
+        throw new Error("No speech was detected. Please try again.");
+      }
+
+      onTranscript?.({ role: "user", text: question });
+
+      const previousHistory = historyRef.current.slice(-10);
+
+      setPhase("Asking the DuckTrace coach…");
+
+      const coachResponse = await fetch("/api/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: question,
+          history: previousHistory,
+          code,
+          language,
+          cursorLine,
+          problemTitle,
+          problemPrompt,
+        }),
+      });
+
+      const coachData = await readJson(coachResponse);
+
+      if (!coachResponse.ok) {
+        throw new Error(
+          responseError(coachData, "The coach request failed."),
+        );
+      }
+
+      const reply =
+        typeof coachData.reply === "string" ? coachData.reply.trim() : "";
+
+      if (!reply) {
+        throw new Error("The coach returned an empty reply.");
+      }
+
+      const completedTurn: VoiceHistoryTurn[] = [
+        { role: "user", content: question },
+        { role: "assistant", content: reply },
+      ];
+
+      historyRef.current = [...previousHistory, ...completedTurn].slice(-12);
+
+      onTranscript?.({ role: "coach", text: reply });
+
+      setPhase("Preparing the spoken reply…");
+
+      const speechResponse = await fetch("/api/voice/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: reply }),
+      });
+
+      if (!speechResponse.ok) {
+        const speechError = await readJson(speechResponse);
+        throw new Error(
+          `The coach reply is in chat, but speech generation failed: ${responseError(
+            speechError,
+            "Cloudflare could not generate audio.",
+          )}`,
+        );
+      }
+
+      const audioBlob = await speechResponse.blob();
+
+      if (!audioBlob.size) {
+        throw new Error(
+          "The coach replied in chat, but Cloudflare returned empty audio.",
+        );
+      }
+
+      clearPreviousAudio();
+
+      const nextAudioUrl = URL.createObjectURL(audioBlob);
+      audioUrlRef.current = nextAudioUrl;
+      setAudioUrl(nextAudioUrl);
+      setPhase("Reply ready. Press Play to hear it.");
+      setStatus("idle");
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setPhase("The voice turn needs attention.");
+      setStatus("error");
+    }
+  }
+
+  async function startRecording() {
+    if (status === "connecting" || status === "ending") return;
+
+    setError("");
+    clearPreviousAudio();
     setStatus("connecting");
+    setPhase("Requesting microphone access…");
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser.");
       }
 
-      // Request microphone permission from the button click.
-      const microphone = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
-      microphone.getTracks().forEach((track) => track.stop());
+      if (typeof MediaRecorder === "undefined") {
+        throw new Error("Audio recording is not supported in this browser.");
+      }
 
-      const response = await fetch("/api/coach/signed-url", {
-        method: "GET",
-        cache: "no-store",
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
 
-      const data = (await response.json().catch(() => ({}))) as {
-        signedUrl?: unknown;
-        error?: unknown;
+      const supportedTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+      ];
+      const mimeType = supportedTypes.find((type) =>
+        MediaRecorder.isTypeSupported(type),
+      );
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
       };
 
-      if (!response.ok) {
-        throw new Error(
-          typeof data.error === "string"
-            ? data.error
-            : "ElevenLabs could not create a voice session.",
-        );
-      }
+      recorder.onstop = () => {
+        const chunks = chunksRef.current;
+        chunksRef.current = [];
 
-      if (typeof data.signedUrl !== "string") {
-        throw new Error("The server did not return a signed session URL.");
-      }
+        if (streamRef.current === stream) {
+          stream.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+        }
 
-      conversation.startSession({
-        signedUrl: data.signedUrl,
-        dynamicVariables: {
-          ducktrace_problem_title: trimContext(problemTitle, 500),
-          ducktrace_problem_prompt: trimContext(problemPrompt, 4000),
-          ducktrace_language: language,
-          ducktrace_code: trimContext(code, 8000),
-          ducktrace_cursor_line: String(cursorLine),
-        },
-      });
+        if (recorderRef.current === recorder) {
+          recorderRef.current = null;
+        }
+
+        const audioBlob = new Blob(chunks, {
+          type: recorder.mimeType || chunks[0]?.type || "audio/webm",
+        });
+
+        void submitVoiceTurn(audioBlob);
+      };
+
+      recorder.start();
+      setPhase("Recording… Press Stop when you’ve finished speaking.");
+      setStatus("live");
     } catch (reason) {
-      busyRef.current = false;
-      setError(getErrorMessage(reason));
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      recorderRef.current = null;
+      setError(errorMessage(reason));
+      setPhase("Could not start recording.");
       setStatus("error");
     }
   }
 
-  function endSession() {
-    if (busyRef.current) return;
+  function stopRecording() {
+    const recorder = recorderRef.current;
 
-    busyRef.current = true;
-    setError("");
+    if (!recorder || recorder.state === "inactive") return;
+
+    setPhase("Sending your recording…");
     setStatus("ending");
-
-    try {
-      conversation.endSession();
-    } catch (reason) {
-      busyRef.current = false;
-      setError(getErrorMessage(reason));
-      setStatus("error");
-    }
+    recorder.stop();
   }
 
   const isBusy = status === "connecting" || status === "ending";
 
-  const statusText: Record<ElevenLabsVoiceStatus, string> = {
-    idle: "Ready to connect to your ElevenLabs agent.",
-    connecting: "Connecting to ElevenLabs…",
-    live: "ElevenLabs agent connected. Speak to continue.",
-    ending: "Ending the voice session…",
-    error: "The voice session needs attention.",
-  };
-
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-2">
       <button
         type="button"
         disabled={isBusy}
         onClick={() => {
           if (status === "live") {
-            endSession();
+            stopRecording();
           } else {
-            void startSession();
+            void startRecording();
           }
         }}
         className={`rounded-lg px-4 py-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
@@ -240,19 +348,30 @@ function ElevenLabsVoiceInner({
         }`}
       >
         {status === "live"
-          ? "End ElevenLabs session"
+          ? "Stop & send"
           : status === "connecting"
-            ? "Connecting…"
+            ? "Starting microphone…"
             : status === "ending"
-              ? "Ending…"
+              ? "Working…"
               : status === "error"
-                ? "Try voice again"
-                : "Start ElevenLabs voice"}
+                ? "Try another voice turn"
+                : "Start voice turn"}
       </button>
 
       <p className="text-[11px] text-slate-400" role="status" aria-live="polite">
-        {statusText[status]}
+        {phase}
       </p>
+
+      {audioUrl && (
+        <audio
+          controls
+          preload="none"
+          src={audioUrl}
+          className="w-full max-w-sm"
+        >
+          Your browser does not support audio playback.
+        </audio>
+      )}
 
       {error && (
         <p className="text-xs text-red-300" role="alert">
@@ -260,13 +379,5 @@ function ElevenLabsVoiceInner({
         </p>
       )}
     </div>
-  );
-}
-
-export default function ElevenLabsVoice(props: ElevenLabsVoiceProps) {
-  return (
-    <ConversationProvider>
-      <ElevenLabsVoiceInner {...props} />
-    </ConversationProvider>
   );
 }
