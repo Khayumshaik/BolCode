@@ -1,99 +1,63 @@
 import { NextResponse } from "next/server";
-
-const DEFAULT_TTS_MODEL = "@cf/deepgram/aura-1";
-const MAX_TEXT_CHARS = 1200;
-
-function cleanTextForSpeech(raw: string): string {
-  return raw
-    .replace(/```[\s\S]*?```/g, " Look at the code snippet in the chat. ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/[*#_~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_TEXT_CHARS);
-}
+import { GoogleGenAI } from "@google/genai";
 
 export async function POST(request: Request) {
-  let body: { text?: unknown; speaker?: unknown };
+  const apiKey = (process.env.GEMINI_API_KEY ?? "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
 
-  try {
-    body = await request.json();
-  } catch {
+  if (!apiKey) {
     return NextResponse.json(
-      { error: "Request body must be valid JSON." },
-      { status: 400 },
-    );
-  }
-
-  const rawText = typeof body.text === "string" ? body.text.trim() : "";
-  if (!rawText) {
-    return NextResponse.json(
-      { error: "Text is required for speech synthesis." },
-      { status: 400 },
-    );
-  }
-
-  const text = cleanTextForSpeech(rawText);
-  const speaker =
-    typeof body.speaker === "string" && body.speaker.trim()
-      ? body.speaker.trim()
-      : "asteria";
-
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? "";
-  const apiToken =
-    process.env.CLOUDFLARE_API_TOKEN?.trim() ||
-    process.env.CLOUDFLARE_API_KEY?.trim() ||
-    "";
-  const model = process.env.CLOUDFLARE_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
-
-  if (!accountId || !apiToken) {
-    return NextResponse.json(
-      { error: "Cloudflare Workers AI is not configured on the server." },
+      { error: "GEMINI_API_KEY is missing in .env.local." },
       { status: 503 },
     );
   }
 
-  try {
-    const cfRes = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ text, speaker }),
-        signal: AbortSignal.timeout(25_000),
-      },
+  const formData = await request.formData().catch(() => null);
+  const audio = formData?.get("audio");
+
+  if (!(audio instanceof File) || audio.size === 0) {
+    return NextResponse.json(
+      { error: "The audio recording is missing or empty." },
+      { status: 400 },
     );
+  }
 
-    if (!cfRes.ok) {
-      const errJson = await cfRes.json().catch(() => null);
-      const detail =
-        errJson?.errors?.[0]?.message || `Cloudflare TTS error (${cfRes.status})`;
-      console.error("[voice/speak] Cloudflare failed:", cfRes.status, detail);
-      return NextResponse.json({ error: detail }, { status: 502 });
-    }
+  const cleanMimeType = (audio.type || "audio/webm").split(";")[0].trim();
+  const base64Audio = Buffer.from(await audio.arrayBuffer()).toString("base64");
 
-    const audioBuffer = await cfRes.arrayBuffer();
-    if (!audioBuffer.byteLength) {
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          inlineData: {
+            mimeType: cleanMimeType,
+            data: base64Audio,
+          },
+        },
+        "Transcribe this audio verbatim. Return only the spoken words.",
+      ],
+      config: {
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    });
+
+    const text = (response.text || "").trim();
+    if (!text) {
       return NextResponse.json(
-        { error: "Cloudflare returned empty audio." },
+        { error: "No speech was detected in the recording." },
         { status: 502 },
       );
     }
 
-    return new Response(audioBuffer, {
-      status: 200,
-      headers: {
-        "Content-Type": cfRes.headers.get("content-type") || "audio/mpeg",
-        "Cache-Control": "no-store",
-      },
-    });
+    return NextResponse.json({ text, model: "gemini-2.5-flash" });
   } catch (error) {
-    console.error("[voice/speak] Request error:", error);
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error("[voice/transcribe] Error:", msg);
     return NextResponse.json(
-      { error: "Could not reach Cloudflare speech synthesis." },
+      { error: `Transcription failed: ${msg}` },
       { status: 502 },
     );
   }

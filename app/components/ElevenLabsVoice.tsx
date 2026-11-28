@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type ElevenLabsVoiceStatus =
   | "idle"
@@ -29,6 +29,49 @@ type VoiceHistoryTurn = {
   content: string;
 };
 
+const STOP_COMMANDS = new Set([
+  "stop",
+  "stop talking",
+  "wait",
+  "hold on",
+  "pause",
+  "quiet",
+  "be quiet",
+  "cancel",
+  "enough",
+  "shut up",
+  "okay stop",
+  "hey stop",
+]);
+
+function normalizeCodingSpeech(raw: string): string {
+  return raw
+    .replace(/\b(wearable|veriable|variabel|burial)\b/gi, "variable")
+    .replace(/\bsee plus plus\b/gi, "C++")
+    .replace(/\bsee sharp\b/gi, "C#")
+    .replace(/\bpie thon\b/gi, "Python")
+    .replace(/\bfor loot\b/gi, "for loop")
+    .replace(/\bwhile loot\b/gi, "while loop")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isStopCommand(text: string): boolean {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, "")
+    .trim();
+  return STOP_COMMANDS.has(cleaned);
+}
+
+function isSpeakerEcho(heard: string, coachText: string): boolean {
+  if (!coachText) return false;
+  const h = heard.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  const c = coachText.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  if (h.length < 4) return false;
+  return c.includes(h);
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const value: unknown = await response.json().catch(() => ({}));
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -46,22 +89,6 @@ function responseError(
     : fallback;
 }
 
-function errorMessage(reason: unknown): string {
-  if (reason instanceof Error) return reason.message;
-  if (typeof reason === "string") return reason;
-  return "The voice turn could not be completed. Please try again.";
-}
-
-function speakWithBrowserFallback(text: string) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(
-    text.replace(/```[\s\S]*?```/g, "").replace(/[`*#_]/g, ""),
-  );
-  utterance.rate = 1.02;
-  window.speechSynthesis.speak(utterance);
-}
-
 export default function ElevenLabsVoice({
   problemTitle,
   problemPrompt,
@@ -72,295 +99,532 @@ export default function ElevenLabsVoice({
   onTranscript,
 }: ElevenLabsVoiceProps) {
   const [status, setStatus] = useState<ElevenLabsVoiceStatus>("idle");
+  const [isSpeakingReply, setIsSpeakingReply] = useState(false);
   const [phase, setPhase] = useState(
-    "Press Start, speak, then press Stop to send your question.",
+    "Press Start Always-On STS. Say “stop” or speak anytime to interrupt.",
   );
+  const [ccEnabled, setCcEnabled] = useState(true);
+  const [userCaption, setUserCaption] = useState("");
+  const [coachCaption, setCoachCaption] = useState("");
+  const [spokenCharIndex, setSpokenCharIndex] = useState(0);
   const [error, setError] = useState("");
-  const [audioUrl, setAudioUrl] = useState("");
 
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const isSessionActiveRef = useRef(false);
+  const isFetchingCoachRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const currentCoachTextRef = useRef("");
+
+  const recognitionRef = useRef<any>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finalTranscriptRef = useRef("");
+  const interimTranscriptRef = useRef("");
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const historyRef = useRef<VoiceHistoryTurn[]>([]);
+
+  const latestContextRef = useRef({
+    problemTitle,
+    problemPrompt,
+    language,
+    code,
+    cursorLine,
+    onTranscript,
+  });
+
+  useEffect(() => {
+    latestContextRef.current = {
+      problemTitle,
+      problemPrompt,
+      language,
+      code,
+      cursorLine,
+      onTranscript,
+    };
+  }, [problemTitle, problemPrompt, language, code, cursorLine, onTranscript]);
 
   useEffect(() => {
     onStatusChange?.(status);
   }, [onStatusChange, status]);
 
-  useEffect(() => {
-    return () => {
-      const recorder = recorderRef.current;
-      if (recorder) {
-        recorder.ondataavailable = null;
-        recorder.onstop = null;
-        if (recorder.state !== "inactive") recorder.stop();
-      }
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-    };
-  }, []);
-
-  function clearPreviousAudio() {
+  const stopAudioPlayback = useCallback(() => {
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
     }
-    setAudioUrl("");
-  }
-
-  async function submitVoiceTurn(blob: Blob) {
-    if (!blob.size) {
-      setError("No audio was recorded. Please try again.");
-      setPhase("The recording was empty.");
-      setStatus("error");
-      return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
     }
+    isSpeakingRef.current = false;
+    currentCoachTextRef.current = "";
+    setIsSpeakingReply(false);
+  }, []);
 
-    setStatus("ending");
-    setError("");
-    setPhase("Transcribing your question…");
+  const stopRecognitionAndStream = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    const rec = recognitionRef.current;
+    if (rec) {
+      rec.onresult = null;
+      rec.onend = null;
+      rec.onerror = null;
+      try {
+        rec.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+  }, []);
 
-    try {
-      const formData = new FormData();
-      const extension = blob.type.includes("mp4")
-        ? "mp4"
-        : blob.type.includes("ogg")
-          ? "ogg"
-          : "webm";
+  const endStsSession = useCallback(() => {
+    isSessionActiveRef.current = false;
+    isFetchingCoachRef.current = false;
+    stopRecognitionAndStream();
+    stopAudioPlayback();
+    setStatus("idle");
+    setPhase("Always-on STS stopped.");
+  }, [stopAudioPlayback, stopRecognitionAndStream]);
 
-      formData.append("audio", blob, `ducktrace-recording.${extension}`);
+  useEffect(() => {
+    return () => {
+      isSessionActiveRef.current = false;
+      stopRecognitionAndStream();
+      stopAudioPlayback();
+    };
+  }, [stopAudioPlayback, stopRecognitionAndStream]);
 
-      const transcriptionResponse = await fetch("/api/voice/transcribe", {
-        method: "POST",
-        body: formData,
-      });
+  const clearCapturedSpeech = useCallback(() => {
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setUserCaption("");
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
 
-      const transcriptionData = await readJson(transcriptionResponse);
-      if (!transcriptionResponse.ok) {
-        throw new Error(
-          responseError(
-            transcriptionData,
-            "Cloudflare could not transcribe the recording.",
-          ),
-        );
-      }
+  const speakReplyWithBargeIn = useCallback(
+    async (replyText: string) => {
+      const cleanSpeechText = replyText
+        .replace(/```[\s\S]*?```/g, " Look at the code in chat. ")
+        .replace(/[`*#_]/g, "")
+        .trim();
 
-      const question =
-        typeof transcriptionData.text === "string"
-          ? transcriptionData.text.trim()
-          : "";
+      currentCoachTextRef.current = cleanSpeechText;
+      setCoachCaption(cleanSpeechText);
+      setSpokenCharIndex(0);
+      isSpeakingRef.current = true;
+      setIsSpeakingReply(true);
+      setStatus("live");
+      setPhase("DuckTrace speaking… say “stop” or interrupt anytime.");
 
-      if (!question) {
-        throw new Error("No speech was detected. Please try again.");
-      }
-
-      onTranscript?.({ role: "user", text: question });
-
-      const previousHistory = historyRef.current.slice(-10);
-      setPhase("Asking the DuckTrace coach…");
-
-      const coachResponse = await fetch("/api/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: question,
-          history: previousHistory,
-          code,
-          language,
-          cursorLine,
-          problemTitle,
-          problemPrompt,
-        }),
-      });
-
-      const coachData = await readJson(coachResponse);
-      if (!coachResponse.ok) {
-        throw new Error(responseError(coachData, "The coach request failed."));
-      }
-
-      const reply =
-        typeof coachData.reply === "string" ? coachData.reply.trim() : "";
-
-      if (!reply) {
-        throw new Error("The coach returned an empty reply.");
-      }
-
-      historyRef.current = [
-        ...previousHistory,
-        { role: "user", content: question },
-        { role: "assistant", content: reply },
-      ].slice(-12);
-
-      onTranscript?.({ role: "coach", text: reply });
-      setPhase("Preparing the spoken reply…");
+      const finishSpeaking = () => {
+        isSpeakingRef.current = false;
+        currentCoachTextRef.current = "";
+        setIsSpeakingReply(false);
+        setSpokenCharIndex(cleanSpeechText.length);
+        if (isSessionActiveRef.current && !isFetchingCoachRef.current) {
+          setStatus("live");
+          setPhase("Always listening… speak anytime.");
+        } else if (!isSessionActiveRef.current) {
+          setStatus("idle");
+        }
+      };
 
       const speechResponse = await fetch("/api/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: reply }),
-      });
+        body: JSON.stringify({ text: cleanSpeechText }),
+        signal: AbortSignal.timeout(4_000),
+      }).catch(() => null);
 
-      if (!speechResponse.ok) {
-        speakWithBrowserFallback(reply);
-        setPhase("Reply posted in chat (spoken via browser voice).");
-        setStatus("idle");
-        return;
+      if (!isSessionActiveRef.current) return;
+
+      if (speechResponse && speechResponse.ok) {
+        const audioBlob = await speechResponse.blob();
+        if (audioBlob.size > 0 && isSessionActiveRef.current) {
+          stopAudioPlayback();
+          currentCoachTextRef.current = cleanSpeechText;
+          isSpeakingRef.current = true;
+          setIsSpeakingReply(true);
+
+          const url = URL.createObjectURL(audioBlob);
+          audioUrlRef.current = url;
+          const audio = new Audio(url);
+          activeAudioRef.current = audio;
+
+          const progressTimer = setInterval(() => {
+            if (!audio.duration || Number.isNaN(audio.duration)) return;
+            const ratio = Math.min(1, audio.currentTime / audio.duration);
+            setSpokenCharIndex(Math.floor(cleanSpeechText.length * ratio));
+          }, 120);
+
+          audio.onended = () => {
+            clearInterval(progressTimer);
+            finishSpeaking();
+          };
+          audio.onerror = () => {
+            clearInterval(progressTimer);
+            finishSpeaking();
+          };
+
+          try {
+            await audio.play();
+            return;
+          } catch {
+            clearInterval(progressTimer);
+          }
+        }
       }
 
-      const audioBlob = await speechResponse.blob();
-      if (!audioBlob.size) {
-        speakWithBrowserFallback(reply);
-        setPhase("Reply posted in chat (spoken via browser voice).");
-        setStatus("idle");
-        return;
-      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(cleanSpeechText);
+        utterance.rate = 1.03;
 
-      clearPreviousAudio();
-      const nextAudioUrl = URL.createObjectURL(audioBlob);
-      audioUrlRef.current = nextAudioUrl;
-      setAudioUrl(nextAudioUrl);
-      setPhase("Playing reply…");
-      setStatus("idle");
-    } catch (reason) {
-      setError(errorMessage(reason));
-      setPhase("The voice turn needs attention.");
+        utterance.onboundary = (event) => {
+          if (typeof event.charIndex === "number") {
+            setSpokenCharIndex(event.charIndex + (event.charLength || 1));
+          }
+        };
+        utterance.onend = finishSpeaking;
+        utterance.onerror = finishSpeaking;
+
+        window.speechSynthesis.speak(utterance);
+      } else {
+        finishSpeaking();
+      }
+    },
+    [stopAudioPlayback],
+  );
+
+  const sendSpokenTurn = useCallback(
+    async (spokenText: string) => {
+      if (isFetchingCoachRef.current || !isSessionActiveRef.current) return;
+      isFetchingCoachRef.current = true;
+      setStatus("ending");
+      setError("");
+      setPhase("DuckTrace is thinking…");
+
+      const ctx = latestContextRef.current;
+      ctx.onTranscript?.({ role: "user", text: spokenText });
+
+      const previousHistory = historyRef.current.slice(-8);
+
+      try {
+        const coachResponse = await fetch("/api/coach", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: spokenText,
+            history: previousHistory,
+            code: ctx.code,
+            language: ctx.language,
+            cursorLine: ctx.cursorLine,
+            problemTitle: ctx.problemTitle,
+            problemPrompt: ctx.problemPrompt,
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+
+        const coachData = await readJson(coachResponse);
+        if (!coachResponse.ok) {
+          throw new Error(responseError(coachData, "Coach request failed."));
+        }
+
+        const reply =
+          typeof coachData.reply === "string" ? coachData.reply.trim() : "";
+        if (!reply) {
+          throw new Error("Coach returned an empty reply.");
+        }
+
+        const nextHistory: VoiceHistoryTurn[] = [
+          ...previousHistory,
+          { role: "user", content: spokenText },
+          { role: "assistant", content: reply },
+        ];
+        historyRef.current = nextHistory.slice(-10);
+
+        ctx.onTranscript?.({ role: "coach", text: reply });
+        isFetchingCoachRef.current = false;
+
+        if (isSessionActiveRef.current) {
+          await speakReplyWithBargeIn(reply);
+        }
+      } catch (err) {
+        isFetchingCoachRef.current = false;
+        setError(err instanceof Error ? err.message : "Coach request failed.");
+        if (isSessionActiveRef.current) {
+          setStatus("live");
+          setPhase("Always listening… speak anytime.");
+        } else {
+          setStatus("error");
+        }
+      }
+    },
+    [speakReplyWithBargeIn],
+  );
+
+  const startAlwaysListeningLoop = useCallback(() => {
+    const SpeechRecognitionAPI =
+      typeof window !== "undefined"
+        ? (window as any).SpeechRecognition ||
+          (window as any).webkitSpeechRecognition
+        : null;
+
+    if (!SpeechRecognitionAPI) {
+      setError("Always-on Speech-to-Speech requires Chrome, Edge, or Safari.");
       setStatus("error");
+      isSessionActiveRef.current = false;
+      return;
     }
-  }
 
-  async function startRecording() {
-    if (status === "connecting" || status === "ending") return;
+    const recognition = new SpeechRecognitionAPI();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-IN";
+
+    let processedFinalCount = 0;
+
+    recognition.onresult = (event: any) => {
+      if (!isSessionActiveRef.current) return;
+
+      let newFinal = "";
+      let latestInterim = "";
+
+      for (let i = processedFinalCount; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          newFinal += piece + " ";
+          processedFinalCount = i + 1;
+        } else {
+          latestInterim += piece;
+        }
+      }
+
+      const rawCombined = `${finalTranscriptRef.current} ${newFinal} ${latestInterim}`;
+      const normalized = normalizeCodingSpeech(rawCombined);
+
+      if (!normalized) return;
+
+      // Ignore speaker bleed if it matches what DuckTrace is currently reading aloud
+      if (
+        isSpeakingRef.current &&
+        isSpeakerEcho(normalized, currentCoachTextRef.current)
+      ) {
+        return;
+      }
+
+      // Check for instant voice "stop" command while DuckTrace is speaking
+      if (isSpeakingRef.current && isStopCommand(normalized)) {
+        stopAudioPlayback();
+        clearCapturedSpeech();
+        setPhase("Stopped. Always listening…");
+        return;
+      }
+
+      // User started speaking a real question while DuckTrace was speaking -> barge-in!
+      if (isSpeakingRef.current && normalized.length >= 3) {
+        stopAudioPlayback();
+      }
+
+      if (newFinal.trim()) {
+        finalTranscriptRef.current = normalizeCodingSpeech(
+          `${finalTranscriptRef.current} ${newFinal}`,
+        );
+      }
+      interimTranscriptRef.current = normalizeCodingSpeech(latestInterim);
+
+      const liveText = normalizeCodingSpeech(
+        `${finalTranscriptRef.current} ${interimTranscriptRef.current}`,
+      );
+      setUserCaption(liveText);
+
+      // Reset silence timer to auto-send 1.2s after user finishes speaking
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = setTimeout(() => {
+        const readyQuestion = normalizeCodingSpeech(
+          `${finalTranscriptRef.current} ${interimTranscriptRef.current}`,
+        );
+        clearCapturedSpeech();
+
+        if (!readyQuestion || isStopCommand(readyQuestion)) return;
+        if (!isFetchingCoachRef.current && isSessionActiveRef.current) {
+          void sendSpokenTurn(readyQuestion);
+        }
+      }, 1200);
+    };
+
+    recognition.onerror = (event: any) => {
+      if (event?.error === "not-allowed") {
+        setError("Microphone permission was denied.");
+        setStatus("error");
+        isSessionActiveRef.current = false;
+      }
+    };
+
+    recognition.onend = () => {
+      // Continuously keep recognition alive as long as the STS session is active
+      if (isSessionActiveRef.current && recognitionRef.current === recognition) {
+        processedFinalCount = 0;
+        try {
+          recognition.start();
+        } catch {}
+      }
+    };
+
+    recognitionRef.current = recognition;
+    setStatus("live");
+    setPhase("Always listening… say “stop” or speak anytime to interrupt.");
+
+    try {
+      recognition.start();
+    } catch {}
+  }, [clearCapturedSpeech, sendSpokenTurn, stopAudioPlayback]);
+
+  async function startStsSession() {
+    if (isSessionActiveRef.current) return;
 
     setError("");
-    clearPreviousAudio();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    clearCapturedSpeech();
+    setCoachCaption("");
     setStatus("connecting");
-    setPhase("Requesting microphone access…");
+    setPhase("Enabling always-on microphone with echo cancellation…");
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser.");
       }
 
-      if (typeof MediaRecorder === "undefined") {
-        throw new Error("Audio recording is not supported in this browser.");
-      }
+      // Hold a low-overhead echo-cancelled mic stream so browser AEC suppresses speaker bleed
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      micStreamRef.current = stream;
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-
-      const supportedTypes = [
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/mp4",
-      ];
-      const mimeType = supportedTypes.find((type) =>
-        MediaRecorder.isTypeSupported(type),
+      isSessionActiveRef.current = true;
+      isFetchingCoachRef.current = false;
+      startAlwaysListeningLoop();
+    } catch (err) {
+      isSessionActiveRef.current = false;
+      setError(
+        err instanceof Error ? err.message : "Could not access microphone.",
       );
-
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-
-      recorderRef.current = recorder;
-      chunksRef.current = [];
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
-      };
-
-      recorder.onstop = () => {
-        const chunks = chunksRef.current;
-        chunksRef.current = [];
-
-        if (streamRef.current === stream) {
-          stream.getTracks().forEach((track) => track.stop());
-          streamRef.current = null;
-        }
-
-        if (recorderRef.current === recorder) {
-          recorderRef.current = null;
-        }
-
-        const audioBlob = new Blob(chunks, {
-          type: recorder.mimeType || chunks[0]?.type || "audio/webm",
-        });
-
-        void submitVoiceTurn(audioBlob);
-      };
-
-      recorder.start();
-      setPhase("Recording… Press Stop when you’ve finished speaking.");
-      setStatus("live");
-    } catch (reason) {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-      recorderRef.current = null;
-      setError(errorMessage(reason));
-      setPhase("Could not start recording.");
       setStatus("error");
+      setPhase("Microphone permission required.");
     }
   }
 
-  function stopRecording() {
-    const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") return;
-
-    setPhase("Sending your recording…");
-    setStatus("ending");
-    recorder.stop();
-  }
-
-  const isBusy = status === "connecting" || status === "ending";
+  const isSessionActive =
+    status === "live" || status === "ending" || status === "connecting";
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <button
-        type="button"
-        disabled={isBusy}
-        onClick={() => {
-          if (status === "live") {
-            stopRecording();
-          } else {
-            void startRecording();
-          }
-        }}
-        className={`rounded-lg px-4 py-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-          status === "live"
-            ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
-            : "bg-[#F1F054] text-slate-950 hover:bg-[#f7f678]"
-        }`}
-      >
-        {status === "live"
-          ? "Stop & send"
-          : status === "connecting"
-            ? "Starting microphone…"
-            : status === "ending"
-              ? "Working…"
-              : status === "error"
-                ? "Try another voice turn"
-                : "Start voice turn"}
-      </button>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {!isSessionActive ? (
+          <button
+            type="button"
+            onClick={() => void startStsSession()}
+            className="rounded-lg bg-[#F1F054] px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-[#f7f678]"
+          >
+            🎙 Start Always-On STS
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={endStsSession}
+              className="rounded-lg bg-rose-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-400"
+            >
+              ■ End STS
+            </button>
+
+            {isSpeakingReply && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAudioPlayback();
+                  setPhase("Stopped. Always listening…");
+                }}
+                className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/25"
+              >
+                Stop Speaking (or say “stop”)
+              </button>
+            )}
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setCcEnabled((prev) => !prev)}
+          className={`rounded-lg border px-2.5 py-2 text-[11px] font-semibold transition ${
+            ccEnabled
+              ? "border-[#F1F054]/50 bg-[#F1F054]/15 text-[#F1F054]"
+              : "border-white/10 bg-white/[0.03] text-slate-400"
+          }`}
+          title="Toggle live closed captions"
+        >
+          CC {ccEnabled ? "ON" : "OFF"}
+        </button>
+      </div>
 
       <p className="text-[11px] text-slate-400" role="status" aria-live="polite">
         {phase}
       </p>
 
-      {audioUrl && (
-        <audio
-          autoPlay
-          controls
-          src={audioUrl}
-          className="w-full max-w-sm"
-        >
-          Your browser does not support audio playback.
-        </audio>
+      {/* Live Closed Captions (Subtitles) */}
+      {ccEnabled && (userCaption || coachCaption || isSessionActive) && (
+        <div className="rounded-lg border border-white/15 bg-black/75 px-3 py-2 text-xs leading-5">
+          {(userCaption || isSessionActive) && (
+            <div className="text-slate-200">
+              <span className="mr-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                You CC
+              </span>
+              {userCaption ? (
+                <span>“{userCaption}”</span>
+              ) : (
+                <span className="italic text-slate-500">
+                  Always listening… ask a question or say “stop” anytime
+                </span>
+              )}
+            </div>
+          )}
+
+          {coachCaption && (
+            <div
+              className={
+                userCaption || isSessionActive
+                  ? "mt-1.5 border-t border-white/10 pt-1.5"
+                  : ""
+              }
+            >
+              <span className="mr-1.5 rounded bg-[#F1F054]/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#F1F054]">
+                DuckTrace CC
+              </span>
+              <span className="text-[#F1F054]">
+                {coachCaption.slice(0, spokenCharIndex)}
+              </span>
+              <span className="text-slate-400">
+                {coachCaption.slice(spokenCharIndex)}
+              </span>
+            </div>
+          )}
+        </div>
       )}
 
       {error && (

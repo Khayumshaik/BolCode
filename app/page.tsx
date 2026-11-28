@@ -8,7 +8,8 @@ import ElevenLabsVoice, {
 } from "./components/ElevenLabsVoice";
 import MarbleSprite from "./components/MarbleSprite";
 
-type LanguageId = "javascript" | "typescript" | "python" | "cpp" | "go";
+type LanguageId = "python" | "c" | "java" | "cpp";
+type Difficulty = "Easy" | "Medium" | "Hard";
 type MessageRole = "coach" | "user";
 type TriggerType = "voice" | "diff" | "prompt" | "init";
 
@@ -20,7 +21,7 @@ interface Example {
 interface Problem {
   id: string;
   title: string;
-  difficulty: "Easy" | "Medium";
+  difficulty: Difficulty;
   topic: string;
   statement: string;
   complexity: string;
@@ -38,157 +39,99 @@ interface ChatMessage {
   timestamp: string;
 }
 
+interface RunResult {
+  success: boolean;
+  stage?: "compile" | "run";
+  stdout: string;
+  stderr: string;
+  durationMs?: number;
+}
+
 const LANGUAGES: Record<LanguageId, { label: string; file: string }> = {
-  javascript: { label: "JavaScript", file: "solution.js" },
-  typescript: { label: "TypeScript", file: "solution.ts" },
-  python: { label: "Python", file: "solution.py" },
-  cpp: { label: "C++", file: "solution.cpp" },
-  go: { label: "Go", file: "solution.go" },
+  python: { label: "Python", file: "main.py" },
+  c: { label: "C", file: "main.c" },
+  java: { label: "Java", file: "Main.java" },
+  cpp: { label: "C++", file: "main.cpp" },
 };
 
 const PROBLEMS: Problem[] = [
   {
-    id: "max-subarray",
-    title: "Maximum Subarray",
-    difficulty: "Medium",
-    topic: "Dynamic programming",
-    statement:
-      "Given an integer array, find a contiguous, non-empty subarray with the largest sum and return that sum.",
-    complexity: "Target: O(n) time · O(1) space",
-    examples: [
-      {
-        input: "nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]",
-        output: "6",
-      },
-      {
-        input: "nums = [-4, -2, -7]",
-        output: "-2",
-      },
-    ],
-    starter: {
-      javascript: `function maxSubArray(nums) {
-  let best = 0;
-  let current = 0;
-
-  for (const n of nums) {
-    current = Math.max(0, current + n);
-    best = Math.max(best, current);
-  }
-
-  return best;
-}`,
-      typescript: `function maxSubArray(nums: number[]): number {
-  let best = 0;
-  let current = 0;
-
-  for (const n of nums) {
-    current = Math.max(0, current + n);
-    best = Math.max(best, current);
-  }
-
-  return best;
-}`,
-      python: `def max_sub_array(nums: list[int]) -> int:
-    best = 0
-    current = 0
-
-    for n in nums:
-        current = max(0, current + n)
-        best = max(best, current)
-
-    return best`,
-      cpp: `int maxSubArray(vector<int>& nums) {
-    int best = 0;
-    int current = 0;
-
-    for (int n : nums) {
-        current = max(0, current + n);
-        best = max(best, current);
-    }
-
-    return best;
-}`,
-      go: `func maxSubArray(nums []int) int {
-    best := 0
-    current := 0
-
-    for _, n := range nums {
-        current += n
-        if current < 0 {
-            current = 0
-        }
-        if current > best {
-            best = current
-        }
-    }
-
-    return best
-}`,
-    },
-  },
-  {
     id: "two-sum",
     title: "Two Sum",
     difficulty: "Easy",
-    topic: "Arrays and hash maps",
+    topic: "Arrays & Loops",
     statement:
-      "Given an integer array and a target, return the indices of two distinct elements whose values add up to the target.",
+      "Given an array of integers and a target, find the indices of the two distinct numbers that add up to the target.",
     complexity: "Target: O(n) time · O(n) space",
     examples: [
-      { input: "nums = [2, 7, 11, 15], target = 9", output: "[0, 1]" },
-      { input: "nums = [3, 2, 4], target = 6", output: "[1, 2]" },
+      { input: "nums = [2, 7, 11, 15], target = 9", output: "0 1" },
+      { input: "nums = [3, 2, 4], target = 6", output: "1 2" },
     ],
     starter: {
-      javascript: `function twoSum(nums, target) {
-  for (let i = 0; i < nums.length; i++) {
-    for (let j = 0; j < nums.length; j++) {
-      if (nums[i] + nums[j] === target) {
-        return [i, j];
-      }
-    }
-  }
-
-  return [];
-}`,
-      typescript: `function twoSum(nums: number[], target: number): number[] {
-  for (let i = 0; i < nums.length; i++) {
-    for (let j = 0; j < nums.length; j++) {
-      if (nums[i] + nums[j] === target) {
-        return [i, j];
-      }
-    }
-  }
-
-  return [];
-}`,
-      python: `def two_sum(nums: list[int], target: int) -> list[int]:
+      python: `def two_sum(nums, target):
     for i in range(len(nums)):
         for j in range(len(nums)):
             if nums[i] + nums[j] == target:
                 return [i, j]
+    return []
 
-    return []`,
-      cpp: `vector<int> twoSum(vector<int>& nums, int target) {
-    for (int i = 0; i < nums.size(); i++) {
-        for (int j = 0; j < nums.size(); j++) {
+print(two_sum([2, 7, 11, 15], 9))
+print(two_sum([3, 2, 4], 6))`,
+      c: `#include <stdio.h>
+
+void twoSum(int nums[], int n, int target) {
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            if (nums[i] + nums[j] == target) {
+                printf("%d %d\\n", i, j);
+                return;
+            }
+        }
+    }
+}
+
+int main() {
+    int nums[] = {3, 2, 4};
+    twoSum(nums, 3, 6);
+    return 0;
+}`,
+      java: `public class Main {
+    public static int[] twoSum(int[] nums, int target) {
+        for (int i = 0; i < nums.length; i++) {
+            for (int j = 0; j < nums.length; j++) {
+                if (nums[i] + nums[j] == target) {
+                    return new int[]{i, j};
+                }
+            }
+        }
+        return new int[]{};
+    }
+
+    public static void main(String[] args) {
+        int[] ans = twoSum(new int[]{3, 2, 4}, 6);
+        System.out.println(ans[0] + " " + ans[1]);
+    }
+}`,
+      cpp: `#include <iostream>
+#include <vector>
+using namespace std;
+
+vector<int> twoSum(vector<int>& nums, int target) {
+    for (int i = 0; i < (int)nums.size(); i++) {
+        for (int j = 0; j < (int)nums.size(); j++) {
             if (nums[i] + nums[j] == target) {
                 return {i, j};
             }
         }
     }
-
     return {};
-}`,
-      go: `func twoSum(nums []int, target int) []int {
-    for i := 0; i < len(nums); i++ {
-        for j := 0; j < len(nums); j++ {
-            if nums[i]+nums[j] == target {
-                return []int{i, j}
-            }
-        }
-    }
+}
 
-    return nil
+int main() {
+    vector<int> nums = {3, 2, 4};
+    vector<int> ans = twoSum(nums, 6);
+    if (ans.size() == 2) cout << ans[0] << " " << ans[1] << endl;
+    return 0;
 }`,
     },
   },
@@ -198,45 +141,13 @@ const PROBLEMS: Problem[] = [
     difficulty: "Easy",
     topic: "Stacks",
     statement:
-      "Given a string containing only brackets, determine whether every opening bracket is correctly closed and nested.",
+      "Given a string containing only '(', ')', '{', '}', '[' and ']', determine whether every opening bracket is closed in the correct order.",
     complexity: "Target: O(n) time · O(n) space",
     examples: [
       { input: 's = "({[]})"', output: "true" },
       { input: 's = "((("', output: "false" },
     ],
     starter: {
-      javascript: `function isValid(s) {
-  const stack = [];
-  const pairs = { ")": "(", "}": "{", "]": "[" };
-
-  for (const ch of s) {
-    if (!pairs[ch]) {
-      stack.push(ch);
-    } else if (stack.pop() !== pairs[ch]) {
-      return false;
-    }
-  }
-
-  return true;
-}`,
-      typescript: `function isValid(s: string): boolean {
-  const stack: string[] = [];
-  const pairs: Record<string, string> = {
-    ")": "(",
-    "}": "{",
-    "]": "[",
-  };
-
-  for (const ch of s) {
-    if (!pairs[ch]) {
-      stack.push(ch);
-    } else if (stack.pop() !== pairs[ch]) {
-      return false;
-    }
-  }
-
-  return true;
-}`,
       python: `def is_valid(s: str) -> bool:
     stack = []
     pairs = {")": "(", "}": "{", "]": "["}
@@ -247,30 +158,176 @@ const PROBLEMS: Problem[] = [
         elif not stack or stack.pop() != pairs[ch]:
             return False
 
-    return True`,
-      cpp: `bool isValid(string s) {
-    vector<char> stack;
+    return True
 
+print(is_valid("({[]})"))
+print(is_valid("((("))`,
+      c: `#include <stdio.h>
+#include <stdbool.h>
+#include <string.h>
+
+bool isValid(const char* s) {
+    char stack[1000];
+    int top = -1;
+
+    for (int i = 0; s[i] != '\\0'; i++) {
+        char ch = s[i];
+        if (ch == '(' || ch == '{' || ch == '[') {
+            stack[++top] = ch;
+        } else {
+            if (top == -1) return false;
+            char open = stack[top--];
+            if ((ch == ')' && open != '(') ||
+                (ch == '}' && open != '{') ||
+                (ch == ']' && open != '[')) return false;
+        }
+    }
+    return true;
+}
+
+int main() {
+    printf("%s\\n", isValid("({[]})") ? "true" : "false");
+    printf("%s\\n", isValid("(((") ? "true" : "false");
+    return 0;
+}`,
+      java: `import java.util.Stack;
+
+public class Main {
+    public static boolean isValid(String s) {
+        Stack<Character> stack = new Stack<>();
+        for (char ch : s.toCharArray()) {
+            if (ch == '(' || ch == '{' || ch == '[') {
+                stack.push(ch);
+            } else {
+                if (stack.isEmpty()) return false;
+                char open = stack.pop();
+                if ((ch == ')' && open != '(') ||
+                    (ch == '}' && open != '{') ||
+                    (ch == ']' && open != '[')) return false;
+            }
+        }
+        return true;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(isValid("({[]})"));
+        System.out.println(isValid("((("));
+    }
+}`,
+      cpp: `#include <iostream>
+#include <stack>
+#include <string>
+using namespace std;
+
+bool isValid(string s) {
+    stack<char> st;
     for (char ch : s) {
         if (ch == '(' || ch == '{' || ch == '[') {
-            stack.push_back(ch);
-        } else if (!stack.empty()) {
-            stack.pop_back();
+            st.push(ch);
+        } else {
+            if (st.empty()) return false;
+            char open = st.top();
+            st.pop();
+            if ((ch == ')' && open != '(') ||
+                (ch == '}' && open != '{') ||
+                (ch == ']' && open != '[')) return false;
         }
     }
-
     return true;
-}`,
-      go: `func isValid(s string) bool {
-    stack := []rune{}
+}
 
-    for _, ch := range s {
-        if ch == '(' || ch == '{' || ch == '[' {
-            stack = append(stack, ch)
+int main() {
+    cout << boolalpha << isValid("({[]})") << endl;
+    cout << boolalpha << isValid("(((") << endl;
+    return 0;
+}`,
+    },
+  },
+  {
+    id: "max-subarray",
+    title: "Maximum Subarray",
+    difficulty: "Medium",
+    topic: "Dynamic Programming",
+    statement:
+      "Given an integer array, find a contiguous, non-empty subarray with the largest sum and return that sum (watch out for all-negative arrays!).",
+    complexity: "Target: O(n) time · O(1) space",
+    examples: [
+      { input: "nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]", output: "6" },
+      { input: "nums = [-4, -2, -7]", output: "-2" },
+    ],
+    starter: {
+      python: `def max_sub_array(nums):
+    best = 0
+    current = 0
+
+    for n in nums:
+        current = max(0, current + n)
+        best = max(best, current)
+
+    return best
+
+print(max_sub_array([-2, 1, -3, 4, -1, 2, 1, -5, 4]))
+print(max_sub_array([-4, -2, -7]))`,
+      c: `#include <stdio.h>
+
+int maxSubArray(int nums[], int n) {
+    int best = 0;
+    int current = 0;
+
+    for (int i = 0; i < n; i++) {
+        current = current + nums[i];
+        if (current < 0) current = 0;
+        if (current > best) best = current;
+    }
+    return best;
+}
+
+int main() {
+    int a[] = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
+    int b[] = {-4, -2, -7};
+    printf("%d\\n", maxSubArray(a, 9));
+    printf("%d\\n", maxSubArray(b, 3));
+    return 0;
+}`,
+      java: `public class Main {
+    public static int maxSubArray(int[] nums) {
+        int best = 0;
+        int current = 0;
+
+        for (int n : nums) {
+            current = Math.max(0, current + n);
+            best = Math.max(best, current);
         }
+        return best;
     }
 
-    return true
+    public static void main(String[] args) {
+        System.out.println(maxSubArray(new int[]{-2, 1, -3, 4, -1, 2, 1, -5, 4}));
+        System.out.println(maxSubArray(new int[]{-4, -2, -7}));
+    }
+}`,
+      cpp: `#include <iostream>
+#include <vector>
+#include <algorithm>
+using namespace std;
+
+int maxSubArray(vector<int>& nums) {
+    int best = 0;
+    int current = 0;
+
+    for (int n : nums) {
+        current = max(0, current + n);
+        best = max(best, current);
+    }
+    return best;
+}
+
+int main() {
+    vector<int> a = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
+    vector<int> b = {-4, -2, -7};
+    cout << maxSubArray(a) << endl;
+    cout << maxSubArray(b) << endl;
+    return 0;
 }`,
     },
   },
@@ -278,100 +335,184 @@ const PROBLEMS: Problem[] = [
     id: "merge-intervals",
     title: "Merge Intervals",
     difficulty: "Medium",
-    topic: "Sorting and intervals",
+    topic: "Sorting & Intervals",
     statement:
-      "Given a collection of intervals, merge all overlapping intervals and return the resulting non-overlapping intervals.",
+      "Given a collection of intervals, merge all overlapping intervals and print the resulting non-overlapping intervals.",
     complexity: "Target: O(n log n) time · O(n) space",
     examples: [
-      {
-        input: "intervals = [[1,3], [2,6], [8,10]]",
-        output: "[[1,6], [8,10]]",
-      },
-      { input: "intervals = [[1,10], [2,5]]", output: "[[1,10]]" },
+      { input: "[[1,3], [2,6], [8,10]]", output: "[[1, 6], [8, 10]]" },
+      { input: "[[1,10], [2,5]]", output: "[[1, 10]]" },
     ],
     starter: {
-      javascript: `function merge(intervals) {
-  intervals.sort((a, b) => a[0] - b[0]);
-  const result = [intervals[0]];
-
-  for (let i = 1; i < intervals.length; i++) {
-    const previous = result[result.length - 1];
-    const current = intervals[i];
-
-    if (current[0] <= previous[1]) {
-      previous[1] = current[1];
-    } else {
-      result.push(current);
-    }
-  }
-
-  return result;
-}`,
-      typescript: `function merge(intervals: number[][]): number[][] {
-  intervals.sort((a, b) => a[0] - b[0]);
-  const result = [intervals[0]];
-
-  for (let i = 1; i < intervals.length; i++) {
-    const previous = result[result.length - 1];
-    const current = intervals[i];
-
-    if (current[0] <= previous[1]) {
-      previous[1] = current[1];
-    } else {
-      result.push(current);
-    }
-  }
-
-  return result;
-}`,
-      python: `def merge(intervals: list[list[int]]) -> list[list[int]]:
-    intervals.sort(key=lambda interval: interval[0])
+      python: `def merge(intervals):
+    intervals.sort(key=lambda x: x[0])
     result = [intervals[0]]
 
     for current in intervals[1:]:
         previous = result[-1]
-
         if current[0] <= previous[1]:
             previous[1] = current[1]
         else:
             result.append(current)
 
-    return result`,
-      cpp: `vector<vector<int>> merge(vector<vector<int>>& intervals) {
+    return result
+
+print(merge([[1, 3], [2, 6], [8, 10]]))
+print(merge([[1, 10], [2, 5]]))`,
+      c: `#include <stdio.h>
+
+typedef struct { int start, end; } Interval;
+
+int main() {
+    Interval arr[] = {{1, 10}, {2, 5}, {12, 15}};
+    int n = 3;
+    Interval res[3];
+    int count = 0;
+    res[0] = arr[0];
+
+    for (int i = 1; i < n; i++) {
+        if (arr[i].start <= res[count].end) {
+            res[count].end = arr[i].end;
+        } else {
+            res[++count] = arr[i];
+        }
+    }
+
+    for (int i = 0; i <= count; i++) {
+        printf("[%d, %d] ", res[i].start, res[i].end);
+    }
+    return 0;
+}`,
+      java: `import java.util.*;
+
+public class Main {
+    public static int[][] merge(int[][] intervals) {
+        Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));
+        List<int[]> result = new ArrayList<>();
+        result.add(intervals[0]);
+
+        for (int i = 1; i < intervals.length; i++) {
+            int[] prev = result.get(result.size() - 1);
+            int[] curr = intervals[i];
+            if (curr[0] <= prev[1]) {
+                prev[1] = curr[1];
+            } else {
+                result.add(curr);
+            }
+        }
+        return result.toArray(new int[0][]);
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Arrays.deepToString(merge(new int[][]{{1, 10}, {2, 5}})));
+    }
+}`,
+      cpp: `#include <iostream>
+#include <vector>
+#include <algorithm>
+using namespace std;
+
+vector<vector<int>> mergeIntervals(vector<vector<int>>& intervals) {
     sort(intervals.begin(), intervals.end());
     vector<vector<int>> result = {intervals[0]};
 
-    for (int i = 1; i < intervals.size(); i++) {
-        auto& previous = result.back();
-        auto& current = intervals[i];
-
-        if (current[0] <= previous[1]) {
-            previous[1] = current[1];
+    for (int i = 1; i < (int)intervals.size(); i++) {
+        if (intervals[i][0] <= result.back()[1]) {
+            result.back()[1] = intervals[i][1];
         } else {
-            result.push_back(current);
+            result.push_back(intervals[i]);
         }
     }
-
     return result;
+}
+
+int main() {
+    vector<vector<int>> intervals = {{1, 10}, {2, 5}};
+    for (auto& iv : mergeIntervals(intervals)) {
+        cout << "[" << iv[0] << "," << iv[1] << "] ";
+    }
+    return 0;
 }`,
-      go: `func merge(intervals [][]int) [][]int {
-    sort.Slice(intervals, func(i, j int) bool {
-        return intervals[i][0] < intervals[j][0]
-    })
+    },
+  },
+  {
+    id: "trapping-rain-water",
+    title: "Trapping Rain Water",
+    difficulty: "Hard",
+    topic: "Two Pointers",
+    statement:
+      "Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining.",
+    complexity: "Target: O(n) time · O(1) space",
+    examples: [
+      { input: "height = [0,1,0,2,1,0,1,3,2,1,2,1]", output: "6" },
+      { input: "height = [4,2,0,3,2,5]", output: "9" },
+    ],
+    starter: {
+      python: `def trap(height: list[int]) -> int:
+    left, right = 0, len(height) - 1
+    left_max, right_max = 0, 0
+    water = 0
 
-    result := [][]int{intervals[0]}
+    while left < right:
+        # Hint: move the pointer with the smaller bar
+        left += 1
 
-    for _, current := range intervals[1:] {
-        previous := result[len(result)-1]
+    return water
 
-        if current[0] <= previous[1] {
-            previous[1] = current[1]
-        } else {
-            result = append(result, current)
+print(trap([0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]))`,
+      c: `#include <stdio.h>
+
+int trap(int* height, int n) {
+    int left = 0, right = n - 1;
+    int leftMax = 0, rightMax = 0, water = 0;
+
+    while (left < right) {
+        // Hint: compare height[left] and height[right]
+        left++;
+    }
+    return water;
+}
+
+int main() {
+    int h[] = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
+    printf("%d\\n", trap(h, 12));
+    return 0;
+}`,
+      java: `public class Main {
+    public static int trap(int[] height) {
+        int left = 0, right = height.length - 1;
+        int leftMax = 0, rightMax = 0, water = 0;
+
+        while (left < right) {
+            // Hint: compare height[left] and height[right]
+            left++;
         }
+        return water;
     }
 
-    return result
+    public static void main(String[] args) {
+        System.out.println(trap(new int[]{0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1}));
+    }
+}`,
+      cpp: `#include <iostream>
+#include <vector>
+using namespace std;
+
+int trap(vector<int>& height) {
+    int left = 0, right = (int)height.size() - 1;
+    int leftMax = 0, rightMax = 0, water = 0;
+
+    while (left < right) {
+        // Hint: compare height[left] and height[right]
+        left++;
+    }
+    return water;
+}
+
+int main() {
+    vector<int> h = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
+    cout << trap(h) << endl;
+    return 0;
 }`,
     },
   },
@@ -381,7 +522,7 @@ function makeWelcomeMessage(suffix: string | number = "init"): ChatMessage {
   return {
     id: `welcome-${suffix}`,
     role: "coach",
-    text: "Hey, I’m here. Tell me how you’re thinking about the problem, or ask me for one hint to get started.",
+    text: "Hey, I’m here. Run the starter code, ask me a beginner question like “What’s a variable?”, or ask for one hint to get started.",
     timestamp: "Welcome",
     triggerType: "init",
   };
@@ -389,10 +530,13 @@ function makeWelcomeMessage(suffix: string | number = "init"): ChatMessage {
 
 export default function DuckTraceStudioPage() {
   const [selectedProblemId, setSelectedProblemId] = useState(PROBLEMS[0].id);
-  const [language, setLanguage] = useState<LanguageId>("javascript");
-  const [code, setCode] = useState(PROBLEMS[0].starter.javascript);
+  const [language, setLanguage] = useState<LanguageId>("python");
+  const [code, setCode] = useState(PROBLEMS[0].starter.python);
   const [cursorLine, setCursorLine] = useState(1);
   const [lastEditLine, setLastEditLine] = useState<number | null>(null);
+
+  const [isRunning, setIsRunning] = useState(false);
+  const [runResult, setRunResult] = useState<RunResult | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     makeWelcomeMessage(),
@@ -401,7 +545,7 @@ export default function DuckTraceStudioPage() {
   const [isThinking, setIsThinking] = useState(false);
   const [voiceStatus, setVoiceStatus] =
     useState<ElevenLabsVoiceStatus>("idle");
-  const [lastCoachSource, setLastCoachSource] = useState("Server configured");
+  const [lastCoachSource, setLastCoachSource] = useState("Cloudflare AI");
 
   const currentProblem =
     PROBLEMS.find((problem) => problem.id === selectedProblemId) ??
@@ -420,9 +564,7 @@ export default function DuckTraceStudioPage() {
 
   useEffect(() => {
     return () => {
-      if (diffTimerRef.current) {
-        clearTimeout(diffTimerRef.current);
-      }
+      if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
     };
   }, []);
 
@@ -472,7 +614,7 @@ export default function DuckTraceStudioPage() {
             message,
             history,
             code: activeCode,
-            language,
+            language: LANGUAGES[language].label,
             cursorLine: activeLine,
             problemTitle: currentProblem.title,
             problemPrompt: currentProblem.statement,
@@ -490,13 +632,11 @@ export default function DuckTraceStudioPage() {
         }
 
         replyText = data.reply.trim();
-        modelLabel = data.fallback
-          ? String(data.source || "Offline guidance")
-          : String(data.model || data.source || "Configured model");
+        modelLabel = String(data.model || "Cloudflare AI");
       } catch (error) {
         console.error("[DuckTrace text coach]", error);
         replyText =
-          "I couldn’t reach the text coach just now. Please check the model connection and try again.";
+          "I couldn’t reach the coach right now. Check your Cloudflare API credentials in .env.local and try again.";
       }
 
       const responseMs = Math.round(performance.now() - startedAt);
@@ -519,6 +659,46 @@ export default function DuckTraceStudioPage() {
     [code, cursorLine, currentProblem, language, messages],
   );
 
+  const handleRunCode = async () => {
+    if (isRunning) return;
+    setIsRunning(true);
+    setRunResult(null);
+
+    try {
+      const res = await fetch("/api/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language, code }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setRunResult({
+          success: false,
+          stdout: "",
+          stderr: data?.error || "Execution failed.",
+        });
+      } else {
+        setRunResult({
+          success: Boolean(data.success),
+          stage: data.stage,
+          stdout: data.stdout || "",
+          stderr: data.stderr || "",
+          durationMs: data.durationMs,
+        });
+      }
+    } catch {
+      setRunResult({
+        success: false,
+        stdout: "",
+        stderr: "Network error while executing code.",
+      });
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
   const handleVoiceTranscript = useCallback(
     (transcript: ElevenLabsTranscript) => {
       const text = transcript.text.trim();
@@ -527,7 +707,7 @@ export default function DuckTraceStudioPage() {
       setMessages((previous) => [
         ...previous,
         {
-          id: `elevenlabs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          id: `voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           role: transcript.role,
           text,
           lineRef: transcript.role === "user" ? `Ln ${cursorLine}` : undefined,
@@ -545,9 +725,7 @@ export default function DuckTraceStudioPage() {
       PROBLEMS.find((problem) => problem.id === problemId) ?? PROBLEMS[0];
     const nextCode = nextProblem.starter[language];
 
-    if (diffTimerRef.current) {
-      clearTimeout(diffTimerRef.current);
-    }
+    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
 
     welcomeCounterRef.current += 1;
     setSelectedProblemId(nextProblem.id);
@@ -555,15 +733,14 @@ export default function DuckTraceStudioPage() {
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
+    setRunResult(null);
     setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
   };
 
   const handleLanguageChange = (nextLanguage: LanguageId) => {
     const nextCode = currentProblem.starter[nextLanguage];
 
-    if (diffTimerRef.current) {
-      clearTimeout(diffTimerRef.current);
-    }
+    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
 
     welcomeCounterRef.current += 1;
     setLanguage(nextLanguage);
@@ -571,6 +748,7 @@ export default function DuckTraceStudioPage() {
     previousCodeRef.current = nextCode;
     setCursorLine(1);
     setLastEditLine(null);
+    setRunResult(null);
     setMessages([makeWelcomeMessage(welcomeCounterRef.current)]);
   };
 
@@ -613,11 +791,8 @@ export default function DuckTraceStudioPage() {
     previousCodeRef.current = nextCode;
     setLastEditLine(changedLine);
 
-    if (diffTimerRef.current) {
-      clearTimeout(diffTimerRef.current);
-    }
+    if (diffTimerRef.current) clearTimeout(diffTimerRef.current);
 
-    // The text coach reviews the edit after you pause typing.
     diffTimerRef.current = setTimeout(() => {
       if (!nextCode.trim()) return;
 
@@ -627,12 +802,11 @@ export default function DuckTraceStudioPage() {
         nextCode,
         changedLine,
       );
-    }, 1400);
+    }, 1800);
   };
 
   const handleSendText = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-
     const message = textInput.trim();
     if (!message || isThinking) return;
 
@@ -642,17 +816,24 @@ export default function DuckTraceStudioPage() {
 
   const codeLines = code.split("\n");
 
+  const difficultyBadgeClass =
+    currentProblem.difficulty === "Easy"
+      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+      : currentProblem.difficulty === "Medium"
+        ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+        : "border-rose-400/30 bg-rose-400/10 text-rose-300";
+
   const voiceStatusLabel = isThinking
-  ? "Text coach thinking"
-  : voiceStatus === "connecting"
-    ? "Starting microphone"
-    : voiceStatus === "live"
-      ? "Recording voice question"
-      : voiceStatus === "ending"
-        ? "Processing voice turn"
-        : voiceStatus === "error"
-          ? "Voice turn needs attention"
-          : "Ready";
+    ? "Text coach thinking"
+    : voiceStatus === "connecting"
+      ? "Starting microphone"
+      : voiceStatus === "live"
+        ? "Recording voice question"
+        : voiceStatus === "ending"
+          ? "Processing voice turn"
+          : voiceStatus === "error"
+            ? "Voice turn needs attention"
+            : "Ready";
 
   const statusDotClass =
     isThinking || voiceStatus === "connecting"
@@ -670,7 +851,7 @@ export default function DuckTraceStudioPage() {
           <span className="h-2.5 w-2.5 rounded-full bg-[#F1F054] shadow-[0_0_12px_#F1F054]" />
           <span className="font-semibold tracking-tight">DuckTrace</span>
           <span className="hidden rounded-full border border-white/10 px-2 py-1 text-[10px] text-slate-400 sm:inline">
-            Socratic pair-programming
+            Beginner-first coding studio
           </span>
         </div>
 
@@ -682,7 +863,7 @@ export default function DuckTraceStudioPage() {
             id="problem-select"
             value={selectedProblemId}
             onChange={(event) => loadProblem(event.target.value)}
-            className="max-w-[230px] rounded-lg border border-white/10 bg-[#111622] px-3 py-2 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
+            className="max-w-[240px] rounded-lg border border-white/10 bg-[#111622] px-3 py-2 text-xs text-slate-100 outline-none focus:border-[#F1F054]/60"
           >
             {PROBLEMS.map((problem) => (
               <option key={problem.id} value={problem.id}>
@@ -695,7 +876,6 @@ export default function DuckTraceStudioPage() {
             type="button"
             onClick={handleRandomChallenge}
             className="rounded-lg border border-[#F1F054]/30 bg-[#F1F054]/10 px-3 py-2 text-xs font-medium text-[#F1F054] transition hover:bg-[#F1F054]/15"
-            title="Choose another problem from the included challenge set"
           >
             Surprise me
           </button>
@@ -720,19 +900,21 @@ export default function DuckTraceStudioPage() {
         </div>
 
         <span className="hidden text-xs text-slate-400 md:inline">
-          Text coach: {lastCoachSource}
+          Coach: {lastCoachSource}
         </span>
       </header>
 
       <div className="grid min-h-[calc(100vh-61px)] grid-cols-1 xl:grid-cols-2">
-        {/* Problem and editor */}
+        {/* Problem, editor, and live output */}
         <section className="flex min-h-[700px] min-w-0 flex-col border-b border-white/10 xl:border-b-0 xl:border-r">
           <div className="border-b border-white/10 bg-[#0B0F17] p-4">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300">
                 {currentProblem.topic}
               </span>
-              <span className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-slate-400">
+              <span
+                className={`rounded-md border px-2 py-1 text-[10px] font-medium ${difficultyBadgeClass}`}
+              >
                 {currentProblem.difficulty}
               </span>
               <span className="text-xs text-slate-500">
@@ -756,20 +938,26 @@ export default function DuckTraceStudioPage() {
                   Last edit: Ln {lastEditLine}
                 </span>
               )}
-              <span>Edits are reviewed by the text coach after you pause.</span>
             </div>
           </div>
 
+          {/* Editor Toolbar with Run Button */}
           <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#0D121C] px-4 py-2">
             <span className="font-mono text-xs text-slate-300">
               {LANGUAGES[language].file}
             </span>
-            <span className="text-[11px] text-slate-500">
-              Expected examples below are not compiler results.
-            </span>
+
+            <button
+              type="button"
+              onClick={() => void handleRunCode()}
+              disabled={isRunning}
+              className="rounded-md bg-emerald-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isRunning ? "Running…" : `▶ Run ${LANGUAGES[language].label}`}
+            </button>
           </div>
 
-          <div className="flex min-h-[360px] flex-1 overflow-hidden bg-[#080B11] font-mono">
+          <div className="flex min-h-[300px] flex-1 overflow-hidden bg-[#080B11] font-mono">
             <div
               aria-hidden="true"
               className="w-12 shrink-0 select-none border-r border-white/10 bg-[#0A0E16] py-4 pr-3 text-right text-xs leading-6"
@@ -810,13 +998,58 @@ export default function DuckTraceStudioPage() {
             />
           </div>
 
+          {/* Live Program Output Console */}
+          <section className="border-t border-white/10 bg-[#090D14] p-4">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Program Output
+              </h2>
+              {runResult?.durationMs !== undefined && (
+                <span className="text-[11px] text-slate-500">
+                  Finished in {runResult.durationMs} ms
+                </span>
+              )}
+            </div>
+
+            <div className="min-h-[84px] rounded-lg border border-white/10 bg-[#06080D] p-3 font-mono text-xs">
+              {isRunning ? (
+                <span className="text-slate-400">
+                  Compiling and running {LANGUAGES[language].file}…
+                </span>
+              ) : runResult ? (
+                <>
+                  {runResult.stdout && (
+                    <pre className="whitespace-pre-wrap text-emerald-300">
+                      {runResult.stdout}
+                    </pre>
+                  )}
+                  {runResult.stderr && (
+                    <pre className="mt-1 whitespace-pre-wrap text-rose-300">
+                      {runResult.stderr}
+                    </pre>
+                  )}
+                  {!runResult.stdout && !runResult.stderr && (
+                    <span className="text-slate-500">
+                      (Program exited with no output)
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-slate-500">
+                  Click &ldquo;Run {LANGUAGES[language].label}&rdquo; above to execute your code.
+                </span>
+              )}
+            </div>
+          </section>
+
+          {/* Reference Examples */}
           <section className="border-t border-white/10 bg-[#0B0F17] p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Example input and expected output
+                Expected Test Cases
               </h2>
               <span className="text-[10px] text-slate-500">
-                Reference only · not executed
+                Compare against your output above
               </span>
             </div>
 
@@ -827,7 +1060,7 @@ export default function DuckTraceStudioPage() {
                   className="rounded-lg border border-white/10 bg-[#080B11] p-3"
                 >
                   <div className="mb-1 text-[10px] uppercase tracking-wider text-slate-500">
-                    Example {index + 1}
+                    Case {index + 1}
                   </div>
                   <div className="break-words font-mono text-xs text-slate-300">
                     Input: {example.input}
@@ -841,9 +1074,9 @@ export default function DuckTraceStudioPage() {
           </section>
         </section>
 
-        {/* Robot, ElevenLabs voice, and chat */}
+        {/* Robot, Voice Coach, and Chat */}
         <section className="flex min-h-[700px] min-w-0 flex-col bg-[#090C12]">
-          <div className="relative h-[300px] shrink-0 overflow-hidden border-b border-white/10 sm:h-[340px]">
+          <div className="relative h-[280px] shrink-0 overflow-hidden border-b border-white/10 sm:h-[320px]">
             <MarbleSprite
               colors={{
                 clay: "#F1F054",
@@ -889,14 +1122,14 @@ export default function DuckTraceStudioPage() {
               />
 
               <p className="max-w-xl text-[11px] leading-5 text-slate-400">
-                Voice works one turn at a time: record a question, let Cloudflare transcribe
-                it, then play the coach&apos;s spoken reply. Each turn includes the current
-                challenge and code.
+                Ask out loud or type below. Your current{" "}
+                {LANGUAGES[language].label} code and cursor line are sent
+                automatically so the tutor knows where you are stuck.
               </p>
             </div>
 
             <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              Text coach shortcuts
+              Quick tutor prompts
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -907,18 +1140,17 @@ export default function DuckTraceStudioPage() {
                     "Help me get started with this problem. Give me one small hint, not the full solution.",
                 },
                 {
-                  label: "Explain the problem",
+                  label: "Why is the starter buggy?",
                   prompt:
-                    "Explain the problem in plain language and tell me what the output should represent.",
+                    "There is a subtle bug in the starter code. Give me a hint about what input breaks it without rewriting the whole function.",
                 },
                 {
                   label: `Review Ln ${cursorLine}`,
                   prompt: `Please review line ${cursorLine} in my current code and explain one thing I should check.`,
                 },
                 {
-                  label: "Find an edge case",
-                  prompt:
-                    "Suggest one useful edge case for this problem and ask me to reason through it.",
+                  label: "Explain the basics",
+                  prompt: `Explain the core ${LANGUAGES[language].label} syntax used in this file as if I am a complete beginner.`,
                 },
               ].map((item) => (
                 <button
@@ -976,7 +1208,7 @@ export default function DuckTraceStudioPage() {
 
             {isThinking && (
               <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-400">
-                The text coach is responding to your message and current code…
+                DuckTrace is reviewing your code and question…
               </div>
             )}
           </div>
@@ -992,7 +1224,7 @@ export default function DuckTraceStudioPage() {
               id="message-input"
               value={textInput}
               onChange={(event) => setTextInput(event.target.value)}
-              placeholder="Message the text coach…"
+              placeholder="Ask anything — e.g. 'What is a variable?' or 'Why did my loop fail?'"
               className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111622] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#F1F054]/60"
             />
             <button

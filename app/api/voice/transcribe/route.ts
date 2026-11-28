@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 
 export async function POST(request: Request) {
-  const rawKey = process.env.GEMINI_API_KEY ?? "";
-  const apiKey = rawKey.replace(/^["']|["']$/g, "").trim();
+  const apiKey = (process.env.GEMINI_API_KEY ?? "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
 
   if (!apiKey) {
     return NextResponse.json(
@@ -25,39 +26,36 @@ export async function POST(request: Request) {
   const cleanMimeType = (audio.type || "audio/webm").split(";")[0].trim();
   const base64Audio = Buffer.from(await audio.arrayBuffer()).toString("base64");
 
-  const ai = new GoogleGenAI({ apiKey });
-  const modelsToTry = ["gemini-3.8-flash", "gemini-2.5-flash"];
-  const errors: string[] = [];
-
-  for (const model of modelsToTry) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            inlineData: {
-              mimeType: cleanMimeType,
-              data: base64Audio,
-            },
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents: [
+        {
+          inlineData: {
+            mimeType: cleanMimeType,
+            data: base64Audio,
           },
-          "Transcribe this audio recording verbatim. Output only the spoken words, nothing else.",
-        ],
-      });
+        },
+        "Transcribe this audio verbatim. Return only the spoken words.",
+      ],
+    });
 
-      const text = (response.text || "").trim();
-      if (text) {
-        return NextResponse.json({ text, model });
-      }
-      errors.push(`${model}: returned empty text`);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      errors.push(`${model}: ${msg}`);
-      console.error(`[voice/transcribe] ${model} failed:`, msg);
+    const text = (response.text || "").trim();
+    if (!text) {
+      return NextResponse.json(
+        { error: "No speech was detected in the recording." },
+        { status: 502 },
+      );
     }
-  }
 
-  return NextResponse.json(
-    { error: `Gemini transcription failed (${cleanMimeType}) -> ${errors.join(" | ")}` },
-    { status: 502 },
-  );
+    return NextResponse.json({ text, model: "gemini-3.8-flash" });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error("[voice/transcribe] Error:", msg);
+    return NextResponse.json(
+      { error: `Transcription failed: ${msg}` },
+      { status: 502 },
+    );
+  }
 }
