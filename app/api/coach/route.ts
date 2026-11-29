@@ -1,114 +1,88 @@
-import dns from "node:dns";
 import { NextResponse } from "next/server";
 
-dns.setDefaultResultOrder("ipv4first");
-
-type HistoryItem = {
+type HistoryTurn = {
   role: "user" | "assistant";
   content: string;
 };
 
-type ScenarioItem = {
-  topic: "operator" | "loop" | "condition" | "general";
-  en: string;
-  hi: string;
+type CoachRequest = {
+  message?: string;
+  language?: string;
+  problemTitle?: string;
+  cursorLine?: number;
+  hinglish?: boolean;
+  history?: HistoryTurn[];
 };
 
-const SCENARIOS: ScenarioItem[] = [
-  {
-    topic: "operator",
-    en: "Imagine you are building a UPI payment check: a transaction succeeds only if the wallet balance is at least the bill amount AND the entered PIN matches the saved PIN. Which operators would you use for those two checks?",
-    hi: "Imagine karo tum UPI app bana rahe ho: payment tabhi pass hona chahiye jab wallet balance bill amount se zyada ya barabar ho, aur PIN sahi ho. Yahan kaunse do operators use honge?",
-  },
-  {
-    topic: "operator",
-    en: "Picture a Swiggy checkout screen: delivery is free if the cart total is 199 rupees or more, otherwise a 40-rupee fee is added. Which comparison and arithmetic operators handle that bill calculation?",
-    hi: "Swiggy checkout socho: agar cart total 199 rupees ya usse zyada hai toh delivery free, warna 40 rupees fee add hogi. Yahan kaunse comparison aur math operators lagenge?",
-  },
-  {
-    topic: "general",
-    en: "Think of a cricket over tracker: every legal delivery adds 1 to the ball count, and every 6th ball starts a new over. Which math operator helps you check if the ball count divides cleanly by 6?",
-    hi: "Ek cricket over counter scenario lo: har valid ball pe count 1 badhta hai, aur jab count 6 pe pahuche toh over complete ho jata hai. Remainder check karne ke liye kaunsa operator kaam aayega?",
-  },
-  {
-    topic: "condition",
-    en: "Picture a college exam rule requiring at least 75 percent attendance. If a student has exactly 75 percent, why would using greater-than fail them, and which operator fixes it?",
-    hi: "Engineering college ka 75 percent attendance rule socho: agar kisi student ki exact 75.0 percent hai, toh sirf greater-than lagane se woh fail kyun hoga aur kaunsa operator sahi hai?",
-  },
-  {
-    topic: "loop",
-    en: "Imagine a food delivery cart with 5 items and you need the total bill. How would a loop visit each item one by one, and which operator adds each price into your running total?",
-    hi: "Socho Swiggy cart mein 5 items hain aur tumhe total bill nikalna hai. Har item ki price ek-ek karke total mein add karne ke liye kaunsa loop aur assignment operator use karoge?",
-  },
-  {
-    topic: "general",
-    en: "Think of an IRCTC Tatkal booking queue with 10 seats left: every confirmed passenger reduces available seats by 1, and booking must stop the moment seats hit 0. Which loop condition keeps seats from going negative?",
-    hi: "IRCTC Tatkal queue socho jisme 10 seats bachi hain: har booking pe 1 seat kam hoti hai, aur 0 hote hi booking rukni chahiye. Seats ko negative jaane se rokne ke liye kaunsi condition lagayenge?",
-  },
-  {
-    topic: "general",
-    en: "Imagine a Hyderabad Metro smart card gate: the gate opens only if card balance is at least 15 rupees AND the card is not expired. How would you combine those two checks in one condition?",
-    hi: "Hyderabad Metro gate socho: gate tabhi khulega jab card balance kam se kam 15 rupees ho AUR card expired na ho. Dono checks ko ek condition mein kaise jodoge?",
-  },
-];
+const FREE_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemma-4-31b-it",
+] as const;
 
-function scenarioSignature(text: string): string {
-  return text.trim().slice(0, 32).toLowerCase();
-}
+async function callGeminiModel(
+  apiKey: string,
+  modelId: string,
+  systemInstruction: string,
+  contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
 
-function findPreviousScenario(
-  history: HistoryItem[],
-  hinglish: boolean,
-): string | null {
-  for (let i = history.length - 1; i >= 0; i--) {
-    const item = history[i];
-    if (item.role !== "assistant") continue;
-    const lower = item.content.toLowerCase();
-    const matched = SCENARIOS.find(
-      (s) =>
-        lower.includes(scenarioSignature(s.en)) ||
-        lower.includes(scenarioSignature(s.hi)),
-    );
-    if (matched) {
-      return hinglish ? matched.hi : matched.en;
-    }
+  const isGemma = modelId.startsWith("gemma-");
+  const normalizedContents = isGemma
+    ? [
+        {
+          role: "user" as const,
+          parts: [
+            {
+              text: `[Coach Instructions]\n${systemInstruction}\n\n[Student Question]\n${contents[0]?.parts?.[0]?.text ?? ""}`,
+            },
+          ],
+        },
+        ...contents.slice(1),
+      ]
+    : contents;
+
+  const payload: Record<string, unknown> = {
+    contents: normalizedContents,
+    generationConfig: {
+      temperature: 0.5,
+      maxOutputTokens: 220,
+    },
+  };
+
+  if (!isGemma) {
+    payload.systemInstruction = { parts: [{ text: systemInstruction }] };
   }
-  return null;
-}
 
-function pickFreshScenario(
-  topic: ScenarioItem["topic"] | null,
-  history: HistoryItem[],
-  hinglish: boolean,
-): string {
-  const pastText = history.map((h) => h.content.toLowerCase()).join(" ");
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(payload),
+      },
+    );
 
-  const isUnseen = (s: ScenarioItem) =>
-    !pastText.includes(scenarioSignature(s.en)) &&
-    !pastText.includes(scenarioSignature(s.hi));
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((p: { text?: string }) => p.text ?? "")
+        .join("")
+        .trim() ?? "";
 
-  const matchesTopic = topic
-    ? SCENARIOS.filter((s) => s.topic === topic)
-    : SCENARIOS;
-
-  const unseenInTopic = matchesTopic.filter(isUnseen);
-  const unseenAny = SCENARIOS.filter(isUnseen);
-
-  const chosen =
-    unseenInTopic[0] ||
-    unseenAny[0] ||
-    SCENARIOS[history.length % SCENARIOS.length];
-
-  return hinglish ? chosen.hi : chosen.en;
-}
-
-function detectTopic(q: string): ScenarioItem["topic"] | null {
-  if (q.includes("operator")) return "operator";
-  if (q.includes("loop") || q.includes("array") || q.includes("for ") || q.includes("while"))
-    return "loop";
-  if (q.includes("if") || q.includes("condition") || q.includes("attendance"))
-    return "condition";
-  return null;
+    return text || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function instantLocalFallback(
@@ -117,242 +91,147 @@ function instantLocalFallback(
   problemTitle: string,
   cursorLine: number,
   hinglish: boolean,
-  history: HistoryItem[],
+  history: HistoryTurn[],
 ): string {
-  const q = message.toLowerCase();
-  const wantsOldScenario =
-    /\b(old|previous|earlier|same|repeat|that)\b.*\bscenario\b/i.test(q) ||
-    /\b(old one|same one|previous one|earlier one)\b/i.test(q);
+  const q = message.toLowerCase().trim();
 
-  if (wantsOldScenario) {
-    const previous = findPreviousScenario(history, hinglish);
-    if (previous) return previous;
-  }
-
-  const mentionsScenarioOrPractice =
-    q.includes("scenario") ||
-    q.includes("question") ||
-    q.includes("practice") ||
-    q.includes("problem") ||
-    q.includes("quiz") ||
-    q.includes("challenge") ||
-    q.includes("test me") ||
-    q.includes("another") ||
-    q.includes("next") ||
-    q.includes("new");
-
-  if (mentionsScenarioOrPractice) {
-    return pickFreshScenario(detectTopic(q), history, hinglish);
-  }
-
-  if (q.includes("operator")) {
+  if (q.includes("function")) {
     return hinglish
-      ? "Operator ek action symbol hota hai—jaise bill jodne ke liye plus, discount ghatane ke liye minus, aur UPI balance check karne ke liye greater-than ya equal-to. Kya tumhe ek UPI scenario pe practice karni hai?"
-      : "An operator is an action symbol—like plus to add a cart total, equals to save a score, or greater-than to check if a wallet has enough balance. Want a quick real-world scenario to practice?";
+      ? "Function ek reusable code block hota hai jo inputs (parameters) leta hai, logic run karta hai, aur value return karta hai—jaise `checkBalance(500, 350)` balance aur amount lekar `true` return karta hai. Khud ek chhota function try karoge?"
+      : "A function is a reusable block of code that takes inputs, runs logic, and returns a result—just like `checkBalance(500, 350)` takes balance and amount and returns `true`. Want to try writing a small function?";
   }
 
-  if (q.includes("variable")) {
+  if (q.includes("data type") || q.includes("datatype") || /\btypes?\b/.test(q)) {
+    const isValueCheck =
+      /\bis\b.*\b(data type|datatype|number|string|boolean|float|int)\b/.test(q) ||
+      /\b(a|an)\s+(number|string|boolean|float|int)\b/.test(q);
+
+    if (isValueCheck && /\b\d+\b/.test(q)) {
+      return hinglish
+        ? "Haan! 8 ek number (integer) data type hai. Agar quotes mein '8' likhoge toh woh string ban jayega. Number aur string mein kya farak hota hai?"
+        : "Yes! 8 is a number (integer) data type. Wrapped in quotes as '8', it becomes a string instead. What happens if you add '8' + 2?";
+    }
+
     return hinglish
-      ? "Variable ek labeled dabba jaisa hota hai jisme value store hoti hai—jaise phone battery percentage ya Paytm wallet balance jo har transaction ke baad badalta rehta hai."
-      : "A variable is like a labeled container holding a value that changes over time—such as your phone battery percentage or a live cricket score.";
+      ? "Data type batata hai ki value kis tarah ki hai—jaise number (500), string ('Hyderabad'), ya boolean (true/false). Kaunse data type ka example test karna chahoge?"
+      : "A data type tells the program what kind of value it holds—like a number (500), a string of text ('Hyderabad'), or a boolean (true or false). Which one should we test?";
   }
 
-  if (q.includes("loop") || q.includes("for ") || q.includes("while")) {
+  if (q.includes("variable") || q.includes("let ") || q.includes("const ")) {
     return hinglish
-      ? "Loop kisi kaam ko tab tak repeat karta hai jab tak condition poori na ho—jaise playlist ke saare gaane ek-ek karke bajana."
-      : "A loop repeats an action until a condition is met—like playing every song in a playlist one by one until the queue ends.";
+      ? "Variable ek labeled box jaisa hota hai jo memory mein value store karta hai—jaise `const balance = 500`. `const` aur `let` mein kab kaunsa use karna chahiye?"
+      : "A variable is a labeled container in memory that holds a value—like `const balance = 500`. When would you pick `let` instead of `const`?";
   }
 
-  if (
-    q.includes("guide") ||
-    q.includes("help") ||
-    q.includes("teach") ||
-    q.includes("start") ||
-    q.includes("what can")
-  ) {
+  if (q.includes("operator") || q.includes(">=") || q.includes("===")) {
     return hinglish
-      ? "Bilkul! Batao tum kaunsa topic practice karna chahte ho—jaise operators, loops, ya conditions—ya phir editor mein jo code likha hai uska logic explain karo."
-      : "Sure! Tell me which topic you want to practice—like operators, loops, or conditionals—or walk me through what your current code is trying to do.";
+      ? "Scenario: Ek UPI wallet mein ₹500 hain aur ₹500 ka payment karna hai. Agar `balance > amount` use karein vs `balance >= amount`, toh dono cases mein kya output aayega?"
+      : "Scenario: A UPI wallet has ₹500 and you pay ₹500. If you check `balance > amount` instead of `balance >= amount`, what happens on that exact boundary?";
   }
 
-  if (problemTitle.toLowerCase().includes("maximum subarray")) {
+  if (q.includes("loop") || q.includes("for ") || q.includes("while ")) {
     return hinglish
-      ? `Maximum Subarray mein line ${cursorLine} dekho: agar kisi dukaan ko har din sirf loss hua hai, jaise minus 4, minus 2, minus 7, toh best ko zero se start karne par sabse kam loss kaise milega?`
-      : `In Maximum Subarray around line ${cursorLine}, imagine a shop had losses every single day, like minus 4, minus 2, and minus 7. If best starts at zero, why would it miss the least-bad day of minus 2?`;
+      ? "Scenario: Tumhe 1 se 5 tak numbers print karne hain, par `i < 5` likhne par 5 miss ho jaata hai. Off-by-one bug fix karne ke liye condition kya honi chahiye?"
+      : "Scenario: You want to print numbers 1 through 5, but writing `i < 5` stops at 4. How would you adjust the loop condition to include 5?";
+  }
+
+  if (q.includes("array") || q.includes("list")) {
+    return hinglish
+      ? "Array ek ordered list hoti hai jisme index 0 se start hota hai—jaise `marks[0]` pehla element deta hai. Agar array mein 4 items hain toh last item ka index kya hoga?"
+      : "An array is an ordered list where indexing starts at 0—so `items[0]` is the first element. If an array has 4 items, what index gives the last one?";
+  }
+
+  const lastAssistant = [...history].reverse().find((t) => t.role === "assistant")?.content ?? "";
+  if (lastAssistant.includes(`line ${cursorLine}`)) {
+    return hinglish
+      ? `Chalo step-by-step trace karte hain: ${language} mein input values ke saath pehle step ka output kya aayega?`
+      : `Let's trace it step by step: with sample input values in ${language}, what value does the first expression evaluate to?`;
   }
 
   return hinglish
-    ? `${problemTitle} mein line ${cursorLine} ko ek chhote real-life example pe dry-run karke dekho aur batao output kahan atak raha hai.`
-    : `Walk through line ${cursorLine} of ${problemTitle} using a small everyday example and tell me where the result goes off track.`;
-}
-
-async function callGeminiFast(
-  apiKey: string,
-  systemInstruction: string,
-  contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>,
-): Promise<string | null> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: {
-          maxOutputTokens: 170,
-          temperature: 0.55,
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-      signal: AbortSignal.timeout(1_800),
-    },
-  ).catch(() => null);
-
-  if (!res || !res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
-}
-
-async function callCloudflareFast(
-  accountId: string,
-  apiToken: string,
-  systemInstruction: string,
-  history: HistoryItem[],
-  message: string,
-): Promise<string | null> {
-  const res = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/meta/llama-3.1-8b-instruct-fast`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: systemInstruction },
-          ...history.slice(-4),
-          { role: "user", content: message },
-        ],
-        max_tokens: 170,
-        temperature: 0.55,
-      }),
-      signal: AbortSignal.timeout(1_800),
-    },
-  ).catch(() => null);
-
-  if (!res || !res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return typeof data?.result?.response === "string"
-    ? data.result.response.trim()
-    : null;
+    ? `Achha sawal hai! ${language} mein line ${cursorLine} ke around tumhare hisaab se code ko kya return karna chahiye, aur actual output kya aa raha hai?`
+    : `Good question! Around line ${cursorLine} in ${language}, what do you expect the code to return versus what it actually outputs?`;
 }
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  const message = typeof body?.message === "string" ? body.message.trim() : "";
-  if (!message) {
-    return NextResponse.json({ error: "Message is required." }, { status: 400 });
-  }
+  try {
+    const body = (await request.json()) as CoachRequest;
+    const message = (body.message ?? "").trim();
 
-  const language =
-    typeof body?.language === "string" ? body.language : "JavaScript";
-  const problemTitle =
-    typeof body?.problemTitle === "string" ? body.problemTitle : "Practice";
-  const problemPrompt =
-    typeof body?.problemPrompt === "string" ? body.problemPrompt : "";
-  const code = typeof body?.code === "string" ? body.code.slice(0, 2000) : "";
-  const cursorLine =
-    typeof body?.cursorLine === "number" ? body.cursorLine : 1;
-  const hinglish =
-    Boolean(body?.hinglish) || /\bhinglish\b|\bhindi\b/i.test(message);
-
-  const rawHistory: HistoryItem[] = Array.isArray(body?.history)
-    ? body.history
-        .filter(
-          (item: unknown): item is HistoryItem =>
-            typeof item === "object" &&
-            item !== null &&
-            ((item as HistoryItem).role === "user" ||
-              (item as HistoryItem).role === "assistant") &&
-            typeof (item as HistoryItem).content === "string",
-        )
-        .slice(-6)
-    : [];
-
-  const langStyle = hinglish
-    ? "Respond in natural, conversational Hinglish (Hindi words in English script mixed with everyday English) tailored for Indian engineering students."
-    : "Respond in warm, clear, conversational English tailored for Indian engineering students.";
-
-  const systemInstruction = `You are DuckTrace, a voice-first coding tutor for ${language}.
-${langStyle}
-- NEVER read raw code syntax, brackets, or semicolons aloud because the student is listening via Speech-to-Speech.
-- If the student asks for a previous/old/same scenario, recall the earlier scenario from conversation history; otherwise when they ask for a scenario or practice question, give a fresh everyday Indian real-world scenario not already used in history.
-- Keep replies to 2-3 short spoken sentences with zero markdown symbols.
-
-Current Editor Code (for context only, do not read verbatim):
-${code}`;
-
-  const geminiKey = (process.env.GEMINI_API_KEY ?? "")
-    .replace(/^["']|["']$/g, "")
-    .trim();
-
-  if (geminiKey) {
-    const contents = [
-      ...rawHistory.map((turn) => ({
-        role: turn.role === "assistant" ? ("model" as const) : ("user" as const),
-        parts: [{ text: turn.content }],
-      })),
-      { role: "user" as const, parts: [{ text: message }] },
-    ];
-
-    const geminiReply = await callGeminiFast(
-      geminiKey,
-      systemInstruction,
-      contents,
-    );
-
-    if (geminiReply) {
-      return NextResponse.json({
-        reply: geminiReply,
-        model: "gemini-2.5-flash",
-      });
+    if (!message) {
+      return NextResponse.json(
+        { error: "Message is required." },
+        { status: 400 },
+      );
     }
-  }
 
-  const cfAccount = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? "";
-  const cfToken =
-    process.env.CLOUDFLARE_API_TOKEN?.trim() ||
-    process.env.CLOUDFLARE_API_KEY?.trim() ||
-    "";
+    const language = (body.language ?? "javascript").trim();
+    const problemTitle = (body.problemTitle ?? "Live Voice Scratchpad").trim();
+    const cursorLine = Number.isFinite(body.cursorLine)
+      ? Number(body.cursorLine)
+      : 1;
+    const hinglish = Boolean(body.hinglish);
+    const rawHistory = Array.isArray(body.history)
+      ? body.history.slice(-8)
+      : [];
 
-  if (cfAccount && cfToken) {
-    const cfReply = await callCloudflareFast(
-      cfAccount,
-      cfToken,
-      systemInstruction,
-      rawHistory,
+    const systemInstruction = [
+      "You are DuckTrace, a warm, voice-first Socratic pair-programming coach for Indian engineering students.",
+      "Keep replies concise (2 to 3 short spoken sentences max) so they sound natural when read aloud.",
+      "Never dump full copy-paste solutions; guide the student with a concrete everyday analogy or a targeted debugging question.",
+      `Current language: ${language}. Workspace: ${problemTitle}. Active line: ${cursorLine}.`,
+      hinglish
+        ? "Respond in natural conversational Hinglish (Hindi + English mix written in Latin script)."
+        : "Respond in clear, encouraging English.",
+    ].join(" ");
+
+    const geminiKey = (process.env.GEMINI_API_KEY ?? "")
+      .replace(/^["']|["']$/g, "")
+      .trim();
+
+    if (geminiKey) {
+      const contents = [
+        ...rawHistory.map((turn) => ({
+          role: turn.role === "assistant" ? ("model" as const) : ("user" as const),
+          parts: [{ text: turn.content }],
+        })),
+        { role: "user" as const, parts: [{ text: message }] },
+      ];
+
+      for (const modelId of FREE_MODELS) {
+        const reply = await callGeminiModel(
+          geminiKey,
+          modelId,
+          systemInstruction,
+          contents,
+        );
+        if (reply) {
+          return NextResponse.json({ reply, model: modelId });
+        }
+      }
+    }
+
+    const fallbackReply = instantLocalFallback(
       message,
+      language,
+      problemTitle,
+      cursorLine,
+      hinglish,
+      rawHistory,
     );
-    if (cfReply) {
-      return NextResponse.json({
-        reply: cfReply,
-        model: "llama-3.1-8b-fast",
-      });
-    }
-  }
 
-  const fallbackReply = instantLocalFallback(
-    message,
-    language,
-    problemTitle,
-    cursorLine,
-    hinglish,
-    rawHistory,
-  );
-  return NextResponse.json({
-    reply: fallbackReply,
-    model: "DuckTrace Instant Tutor",
-  });
+    return NextResponse.json({
+      reply: fallbackReply,
+      model: "DuckTrace Instant Tutor",
+    });
+  } catch {
+    return NextResponse.json(
+      {
+        reply:
+          "Let's take it one line at a time—what input are you passing in, and what output did you expect?",
+        model: "DuckTrace Instant Tutor",
+      },
+      { status: 200 },
+    );
+  }
 }
