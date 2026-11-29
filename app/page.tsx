@@ -937,7 +937,7 @@ export default function DuckTraceStudioPage() {
       <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#090C12]/95 px-4 py-2.5 backdrop-blur">
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-[#F1F054] shadow-[0_0_12px_#F1F054]" />
-          <span className="font-semibold tracking-tight">DuckTrace</span>
+          <span className="font-semibold tracking-tight">BolCode</span>
           <span className="hidden rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-slate-400 sm:inline">
             Socratic pair-programming
           </span>
