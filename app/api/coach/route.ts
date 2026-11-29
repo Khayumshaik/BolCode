@@ -52,6 +52,30 @@ const SCENARIOS: ScenarioItem[] = [
   },
 ];
 
+function scenarioSignature(text: string): string {
+  return text.trim().slice(0, 32).toLowerCase();
+}
+
+function findPreviousScenario(
+  history: HistoryItem[],
+  hinglish: boolean,
+): string | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+    if (item.role !== "assistant") continue;
+    const lower = item.content.toLowerCase();
+    const matched = SCENARIOS.find(
+      (s) =>
+        lower.includes(scenarioSignature(s.en)) ||
+        lower.includes(scenarioSignature(s.hi)),
+    );
+    if (matched) {
+      return hinglish ? matched.hi : matched.en;
+    }
+  }
+  return null;
+}
+
 function pickFreshScenario(
   topic: ScenarioItem["topic"] | null,
   history: HistoryItem[],
@@ -59,19 +83,16 @@ function pickFreshScenario(
 ): string {
   const pastText = history.map((h) => h.content.toLowerCase()).join(" ");
 
+  const isUnseen = (s: ScenarioItem) =>
+    !pastText.includes(scenarioSignature(s.en)) &&
+    !pastText.includes(scenarioSignature(s.hi));
+
   const matchesTopic = topic
     ? SCENARIOS.filter((s) => s.topic === topic)
     : SCENARIOS;
 
-  const unseenInTopic = matchesTopic.filter(
-    (s) => !pastText.includes(s.en.slice(0, 32).toLowerCase()) &&
-           !pastText.includes(s.hi.slice(0, 32).toLowerCase()),
-  );
-
-  const unseenAny = SCENARIOS.filter(
-    (s) => !pastText.includes(s.en.slice(0, 32).toLowerCase()) &&
-           !pastText.includes(s.hi.slice(0, 32).toLowerCase()),
-  );
+  const unseenInTopic = matchesTopic.filter(isUnseen);
+  const unseenAny = SCENARIOS.filter(isUnseen);
 
   const chosen =
     unseenInTopic[0] ||
@@ -79,6 +100,15 @@ function pickFreshScenario(
     SCENARIOS[history.length % SCENARIOS.length];
 
   return hinglish ? chosen.hi : chosen.en;
+}
+
+function detectTopic(q: string): ScenarioItem["topic"] | null {
+  if (q.includes("operator")) return "operator";
+  if (q.includes("loop") || q.includes("array") || q.includes("for ") || q.includes("while"))
+    return "loop";
+  if (q.includes("if") || q.includes("condition") || q.includes("attendance"))
+    return "condition";
+  return null;
 }
 
 function instantLocalFallback(
@@ -90,46 +120,47 @@ function instantLocalFallback(
   history: HistoryItem[],
 ): string {
   const q = message.toLowerCase();
-  const wantsPractice =
+  const wantsOldScenario =
+    /\b(old|previous|earlier|same|repeat|that)\b.*\bscenario\b/i.test(q) ||
+    /\b(old one|same one|previous one|earlier one)\b/i.test(q);
+
+  if (wantsOldScenario) {
+    const previous = findPreviousScenario(history, hinglish);
+    if (previous) return previous;
+  }
+
+  const mentionsScenarioOrPractice =
+    q.includes("scenario") ||
     q.includes("question") ||
     q.includes("practice") ||
-    q.includes("scenario") ||
-    q.includes("another") ||
-    q.includes("next") ||
     q.includes("problem") ||
     q.includes("quiz") ||
     q.includes("challenge") ||
-    q.includes("test me");
+    q.includes("test me") ||
+    q.includes("another") ||
+    q.includes("next") ||
+    q.includes("new");
 
-  if (wantsPractice) {
-    if (q.includes("operator")) {
-      return pickFreshScenario("operator", history, hinglish);
-    }
-    if (q.includes("loop") || q.includes("array")) {
-      return pickFreshScenario("loop", history, hinglish);
-    }
-    if (q.includes("if") || q.includes("condition")) {
-      return pickFreshScenario("condition", history, hinglish);
-    }
-    return pickFreshScenario(null, history, hinglish);
+  if (mentionsScenarioOrPractice) {
+    return pickFreshScenario(detectTopic(q), history, hinglish);
   }
 
   if (q.includes("operator")) {
     return hinglish
-      ? `Operator ek action symbol hota hai—jaise bill jodne ke liye plus, discount ghatane ke liye minus, aur UPI balance check karne ke liye greater-than ya equal-to. Kya tumhe ek UPI scenario pe practice karni hai?`
-      : `An operator is an action symbol—like plus to add a cart total, equals to save a score, or greater-than to check if a wallet has enough balance. Want a quick real-world scenario to practice?`;
+      ? "Operator ek action symbol hota hai—jaise bill jodne ke liye plus, discount ghatane ke liye minus, aur UPI balance check karne ke liye greater-than ya equal-to. Kya tumhe ek UPI scenario pe practice karni hai?"
+      : "An operator is an action symbol—like plus to add a cart total, equals to save a score, or greater-than to check if a wallet has enough balance. Want a quick real-world scenario to practice?";
   }
 
   if (q.includes("variable")) {
     return hinglish
-      ? `Variable ek labeled dabba jaisa hota hai jisme value store hoti hai—jaise phone battery percentage ya Paytm wallet balance jo har transaction ke baad badalta rehta hai.`
-      : `A variable is like a labeled container holding a value that changes over time—such as your phone battery percentage or a live cricket score.`;
+      ? "Variable ek labeled dabba jaisa hota hai jisme value store hoti hai—jaise phone battery percentage ya Paytm wallet balance jo har transaction ke baad badalta rehta hai."
+      : "A variable is like a labeled container holding a value that changes over time—such as your phone battery percentage or a live cricket score.";
   }
 
   if (q.includes("loop") || q.includes("for ") || q.includes("while")) {
     return hinglish
-      ? `Loop kisi kaam ko tab tak repeat karta hai jab tak condition poori na ho—jaise playlist ke saare gaane ek-ek karke bajana.`
-      : `A loop repeats an action until a condition is met—like playing every song in a playlist one by one until the queue ends.`;
+      ? "Loop kisi kaam ko tab tak repeat karta hai jab tak condition poori na ho—jaise playlist ke saare gaane ek-ek karke bajana."
+      : "A loop repeats an action until a condition is met—like playing every song in a playlist one by one until the queue ends.";
   }
 
   if (
@@ -174,7 +205,7 @@ async function callGeminiFast(
           thinkingConfig: { thinkingBudget: 0 },
         },
       }),
-      signal: AbortSignal.timeout(2_500),
+      signal: AbortSignal.timeout(1_800),
     },
   ).catch(() => null);
 
@@ -207,7 +238,7 @@ async function callCloudflareFast(
         max_tokens: 170,
         temperature: 0.55,
       }),
-      signal: AbortSignal.timeout(2_500),
+      signal: AbortSignal.timeout(1_800),
     },
   ).catch(() => null);
 
@@ -257,7 +288,7 @@ export async function POST(request: Request) {
   const systemInstruction = `You are DuckTrace, a voice-first coding tutor for ${language}.
 ${langStyle}
 - NEVER read raw code syntax, brackets, or semicolons aloud because the student is listening via Speech-to-Speech.
-- When asked for a practice question, scenario, or another scenario, give a brand-new relatable everyday Indian real-world scenario (different from any scenario already in the conversation history) and ask which logic or operator solves it.
+- If the student asks for a previous/old/same scenario, recall the earlier scenario from conversation history; otherwise when they ask for a scenario or practice question, give a fresh everyday Indian real-world scenario not already used in history.
 - Keep replies to 2-3 short spoken sentences with zero markdown symbols.
 
 Current Editor Code (for context only, do not read verbatim):
