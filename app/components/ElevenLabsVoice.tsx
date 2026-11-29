@@ -14,6 +14,8 @@ export type ElevenLabsTranscript = {
   text: string;
 };
 
+type VoiceInputMode = "push-to-talk" | "always-on";
+
 type ElevenLabsVoiceProps = {
   problemTitle: string;
   problemPrompt: string;
@@ -28,6 +30,8 @@ type VoiceHistoryTurn = {
   role: "user" | "assistant";
   content: string;
 };
+
+const SILENCE_GAP_MS = 2000;
 
 const STOP_COMMANDS = new Set([
   "stop",
@@ -46,6 +50,7 @@ const STOP_COMMANDS = new Set([
 
 function normalizeCodingSpeech(raw: string): string {
   return raw
+    .replace(/\b(council log|console log)\b/gi, "console.log")
     .replace(/\b(wearable|veriable|variabel|burial)\b/gi, "variable")
     .replace(/\bsee plus plus\b/gi, "C++")
     .replace(/\bsee sharp\b/gi, "C#")
@@ -72,10 +77,22 @@ function isSpeakerEcho(heard: string, coachText: string): boolean {
   return c.includes(h);
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable ||
+    Boolean(target.closest(".monaco-editor, .cm-editor"))
+  );
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const value: unknown = await response.json().catch(() => ({}));
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {    
+  return value as Record<string, unknown>;
   }
   return {};
 }
@@ -98,10 +115,12 @@ export default function ElevenLabsVoice({
   onStatusChange,
   onTranscript,
 }: ElevenLabsVoiceProps) {
+  const [inputMode, setInputMode] = useState<VoiceInputMode>("push-to-talk");
   const [status, setStatus] = useState<ElevenLabsVoiceStatus>("idle");
   const [isSpeakingReply, setIsSpeakingReply] = useState(false);
+  const [isHoldingSpace, setIsHoldingSpace] = useState(false);
   const [phase, setPhase] = useState(
-    "Press Start Always-On STS. Say “stop” or speak anytime to interrupt.",
+    "Hold Space to speak & release to send (or switch to 2s auto-gap mode).",
   );
   const [ccEnabled, setCcEnabled] = useState(true);
   const [userCaption, setUserCaption] = useState("");
@@ -109,7 +128,10 @@ export default function ElevenLabsVoice({
   const [spokenCharIndex, setSpokenCharIndex] = useState(0);
   const [error, setError] = useState("");
 
+  const inputModeRef = useRef<VoiceInputMode>(inputMode);
   const isSessionActiveRef = useRef(false);
+  const isHoldingSpaceRef = useRef(false);
+  const pendingSendOnSpaceUpRef = useRef(false);
   const isFetchingCoachRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const currentCoachTextRef = useRef("");
@@ -133,6 +155,10 @@ export default function ElevenLabsVoice({
   });
 
   useEffect(() => {
+    inputModeRef.current = inputMode;
+  }, [inputMode]);
+
+  useEffect(() => {
     latestContextRef.current = {
       problemTitle,
       problemPrompt,
@@ -146,6 +172,20 @@ export default function ElevenLabsVoice({
   useEffect(() => {
     onStatusChange?.(status);
   }, [onStatusChange, status]);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearCapturedSpeech = useCallback(() => {
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setUserCaption("");
+    clearSilenceTimer();
+  }, [clearSilenceTimer]);
 
   const stopAudioPlayback = useCallback(() => {
     if (activeAudioRef.current) {
@@ -167,10 +207,7 @@ export default function ElevenLabsVoice({
   }, []);
 
   const stopRecognitionAndStream = useCallback(() => {
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
+    clearSilenceTimer();
     const rec = recognitionRef.current;
     if (rec) {
       rec.onresult = null;
@@ -185,34 +222,7 @@ export default function ElevenLabsVoice({
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
-  }, []);
-
-  const endStsSession = useCallback(() => {
-    isSessionActiveRef.current = false;
-    isFetchingCoachRef.current = false;
-    stopRecognitionAndStream();
-    stopAudioPlayback();
-    setStatus("idle");
-    setPhase("Always-on STS stopped.");
-  }, [stopAudioPlayback, stopRecognitionAndStream]);
-
-  useEffect(() => {
-    return () => {
-      isSessionActiveRef.current = false;
-      stopRecognitionAndStream();
-      stopAudioPlayback();
-    };
-  }, [stopAudioPlayback, stopRecognitionAndStream]);
-
-  const clearCapturedSpeech = useCallback(() => {
-    finalTranscriptRef.current = "";
-    interimTranscriptRef.current = "";
-    setUserCaption("");
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
-  }, []);
+  }, [clearSilenceTimer]);
 
   const speakReplyWithBargeIn = useCallback(
     async (replyText: string) => {
@@ -227,7 +237,7 @@ export default function ElevenLabsVoice({
       isSpeakingRef.current = true;
       setIsSpeakingReply(true);
       setStatus("live");
-      setPhase("DuckTrace speaking… say “stop” or interrupt anytime.");
+      setPhase("DuckTrace speaking… say “stop” or hold Space to interrupt.");
 
       const finishSpeaking = () => {
         isSpeakingRef.current = false;
@@ -236,7 +246,11 @@ export default function ElevenLabsVoice({
         setSpokenCharIndex(cleanSpeechText.length);
         if (isSessionActiveRef.current && !isFetchingCoachRef.current) {
           setStatus("live");
-          setPhase("Always listening… speak anytime.");
+          setPhase(
+            inputModeRef.current === "push-to-talk"
+              ? "Hold Space to speak, lift Space to send."
+              : "Always listening (2s silence gap)… speak anytime.",
+          );
         } else if (!isSessionActiveRef.current) {
           setStatus("idle");
         }
@@ -367,7 +381,11 @@ export default function ElevenLabsVoice({
         setError(err instanceof Error ? err.message : "Coach request failed.");
         if (isSessionActiveRef.current) {
           setStatus("live");
-          setPhase("Always listening… speak anytime.");
+          setPhase(
+            inputModeRef.current === "push-to-talk"
+              ? "Hold Space to speak, lift Space to send."
+              : "Always listening (2s silence gap)… speak anytime.",
+          );
         } else {
           setStatus("error");
         }
@@ -376,7 +394,19 @@ export default function ElevenLabsVoice({
     [speakReplyWithBargeIn],
   );
 
-  const startAlwaysListeningLoop = useCallback(() => {
+  const commitCapturedSpeechIfReady = useCallback(() => {
+    const readyQuestion = normalizeCodingSpeech(
+      `${finalTranscriptRef.current} ${interimTranscriptRef.current}`,
+    );
+    clearCapturedSpeech();
+
+    if (!readyQuestion || isStopCommand(readyQuestion)) return;
+    if (!isFetchingCoachRef.current && isSessionActiveRef.current) {
+      void sendSpokenTurn(readyQuestion);
+    }
+  }, [clearCapturedSpeech, sendSpokenTurn]);
+
+  const startRecognitionInstance = useCallback(() => {
     const SpeechRecognitionAPI =
       typeof window !== "undefined"
         ? (window as any).SpeechRecognition ||
@@ -384,7 +414,7 @@ export default function ElevenLabsVoice({
         : null;
 
     if (!SpeechRecognitionAPI) {
-      setError("Always-on Speech-to-Speech requires Chrome, Edge, or Safari.");
+      setError("Speech-to-Speech requires Chrome, Edge, or Safari.");
       setStatus("error");
       isSessionActiveRef.current = false;
       return;
@@ -395,30 +425,29 @@ export default function ElevenLabsVoice({
     recognition.interimResults = true;
     recognition.lang = "en-IN";
 
-    let processedFinalCount = 0;
+    let processedResultCount = 0;
 
     recognition.onresult = (event: any) => {
       if (!isSessionActiveRef.current) return;
 
-      let newFinal = "";
+      let committedChunk = "";
       let latestInterim = "";
 
-      for (let i = processedFinalCount; i < event.results.length; i++) {
+      for (let i = processedResultCount; i < event.results.length; i++) {
         const piece = event.results[i][0].transcript;
         if (event.results[i].isFinal) {
-          newFinal += piece + " ";
-          processedFinalCount = i + 1;
+          committedChunk += piece + " ";
+          processedResultCount = i + 1;
         } else {
           latestInterim += piece;
         }
       }
 
-      const rawCombined = `${finalTranscriptRef.current} ${newFinal} ${latestInterim}`;
+      const rawCombined = `${finalTranscriptRef.current} ${committedChunk} ${latestInterim}`;
       const normalized = normalizeCodingSpeech(rawCombined);
 
       if (!normalized) return;
 
-      // Ignore speaker bleed if it matches what DuckTrace is currently reading aloud
       if (
         isSpeakingRef.current &&
         isSpeakerEcho(normalized, currentCoachTextRef.current)
@@ -426,22 +455,20 @@ export default function ElevenLabsVoice({
         return;
       }
 
-      // Check for instant voice "stop" command while DuckTrace is speaking
       if (isSpeakingRef.current && isStopCommand(normalized)) {
         stopAudioPlayback();
         clearCapturedSpeech();
-        setPhase("Stopped. Always listening…");
+        setPhase("Stopped. Ready when you are.");
         return;
       }
 
-      // User started speaking a real question while DuckTrace was speaking -> barge-in!
       if (isSpeakingRef.current && normalized.length >= 3) {
         stopAudioPlayback();
       }
 
-      if (newFinal.trim()) {
+      if (committedChunk.trim()) {
         finalTranscriptRef.current = normalizeCodingSpeech(
-          `${finalTranscriptRef.current} ${newFinal}`,
+          `${finalTranscriptRef.current} ${committedChunk}`,
         );
       }
       interimTranscriptRef.current = normalizeCodingSpeech(latestInterim);
@@ -451,19 +478,17 @@ export default function ElevenLabsVoice({
       );
       setUserCaption(liveText);
 
-      // Reset silence timer to auto-send 1.2s after user finishes speaking
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = setTimeout(() => {
-        const readyQuestion = normalizeCodingSpeech(
-          `${finalTranscriptRef.current} ${interimTranscriptRef.current}`,
-        );
-        clearCapturedSpeech();
+      // In Push-to-Talk mode, wait until Space is released before sending
+      if (inputModeRef.current === "push-to-talk") {
+        clearSilenceTimer();
+        return;
+      }
 
-        if (!readyQuestion || isStopCommand(readyQuestion)) return;
-        if (!isFetchingCoachRef.current && isSessionActiveRef.current) {
-          void sendSpokenTurn(readyQuestion);
-        }
-      }, 1200);
+      // In Always-On mode, wait for a full 2-second silence gap before sending
+      clearSilenceTimer();
+      silenceTimerRef.current = setTimeout(() => {
+        commitCapturedSpeechIfReady();
+      }, SILENCE_GAP_MS);
     };
 
     recognition.onerror = (event: any) => {
@@ -475,39 +500,67 @@ export default function ElevenLabsVoice({
     };
 
     recognition.onend = () => {
-      // Continuously keep recognition alive as long as the STS session is active
-      if (isSessionActiveRef.current && recognitionRef.current === recognition) {
-        processedFinalCount = 0;
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
+
+      if (pendingSendOnSpaceUpRef.current) {
+        pendingSendOnSpaceUpRef.current = false;
+        commitCapturedSpeechIfReady();
+      }
+
+      if (isSessionActiveRef.current) {
         try {
-          recognition.start();
+          startRecognitionInstance();
         } catch {}
       }
     };
 
     recognitionRef.current = recognition;
-    setStatus("live");
-    setPhase("Always listening… say “stop” or speak anytime to interrupt.");
-
     try {
       recognition.start();
     } catch {}
-  }, [clearCapturedSpeech, sendSpokenTurn, stopAudioPlayback]);
+  }, [
+    clearCapturedSpeech,
+    clearSilenceTimer,
+    commitCapturedSpeechIfReady,
+    stopAudioPlayback,
+  ]);
 
-  async function startStsSession() {
-    if (isSessionActiveRef.current) return;
+  const endStsSession = useCallback(() => {
+    isSessionActiveRef.current = false;
+    isHoldingSpaceRef.current = false;
+    pendingSendOnSpaceUpRef.current = false;
+    isFetchingCoachRef.current = false;
+    setIsHoldingSpace(false);
+    clearCapturedSpeech();
+    stopRecognitionAndStream();
+    stopAudioPlayback();
+    setStatus("idle");
+    setPhase("Voice session stopped.");
+  }, [clearCapturedSpeech, stopAudioPlayback, stopRecognitionAndStream]);
+
+  useEffect(() => {
+    return () => {
+      isSessionActiveRef.current = false;
+      stopRecognitionAndStream();
+      stopAudioPlayback();
+    };
+  }, [stopAudioPlayback, stopRecognitionAndStream]);
+
+  const ensureMicAndSession = useCallback(async () => {
+    if (isSessionActiveRef.current) return true;
 
     setError("");
-    clearCapturedSpeech();
     setCoachCaption("");
     setStatus("connecting");
-    setPhase("Enabling always-on microphone with echo cancellation…");
+    setPhase("Enabling microphone with echo cancellation…");
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser.");
       }
 
-      // Hold a low-overhead echo-cancelled mic stream so browser AEC suppresses speaker bleed
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -519,7 +572,9 @@ export default function ElevenLabsVoice({
 
       isSessionActiveRef.current = true;
       isFetchingCoachRef.current = false;
-      startAlwaysListeningLoop();
+      startRecognitionInstance();
+      setStatus("live");
+      return true;
     } catch (err) {
       isSessionActiveRef.current = false;
       setError(
@@ -527,6 +582,103 @@ export default function ElevenLabsVoice({
       );
       setStatus("error");
       setPhase("Microphone permission required.");
+      return false;
+    }
+  }, [startRecognitionInstance]);
+
+  const handleSpaceDown = useCallback(async () => {
+    if (isHoldingSpaceRef.current || isFetchingCoachRef.current) return;
+
+    if (isSpeakingRef.current) {
+      stopAudioPlayback();
+    }
+
+    isHoldingSpaceRef.current = true;
+    pendingSendOnSpaceUpRef.current = false;
+    setIsHoldingSpace(true);
+    clearCapturedSpeech();
+
+    if (!isSessionActiveRef.current) {
+      const ok = await ensureMicAndSession();
+      if (!ok || !isHoldingSpaceRef.current) return;
+    }
+
+    setStatus("live");
+    setPhase("Recording while holding Space… lift Space to transcribe & send.");
+  }, [clearCapturedSpeech, ensureMicAndSession, stopAudioPlayback]);
+
+  const handleSpaceUp = useCallback(() => {
+    if (!isHoldingSpaceRef.current) return;
+
+    isHoldingSpaceRef.current = false;
+    setIsHoldingSpace(false);
+
+    const hasDraft = Boolean(
+      normalizeCodingSpeech(
+        `${finalTranscriptRef.current} ${interimTranscriptRef.current}`,
+      ),
+    );
+
+    if (hasDraft) {
+      pendingSendOnSpaceUpRef.current = true;
+      setPhase("Finalizing transcript on Space release…");
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        pendingSendOnSpaceUpRef.current = false;
+        commitCapturedSpeechIfReady();
+      }
+    } else {
+      clearCapturedSpeech();
+      setPhase("Hold Space to speak & release to send.");
+    }
+  }, [clearCapturedSpeech, commitCapturedSpeechIfReady]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      if (isEditableTarget(e.target)) return;
+      if (inputModeRef.current !== "push-to-talk") return;
+
+      e.preventDefault();
+      if (!e.repeat) {
+        void handleSpaceDown();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      if (!isHoldingSpaceRef.current) return;
+
+      e.preventDefault();
+      handleSpaceUp();
+    };
+
+    const onWindowBlur = () => {
+      if (isHoldingSpaceRef.current) {
+        handleSpaceUp();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [handleSpaceDown, handleSpaceUp]);
+
+  async function startAlwaysOnSession() {
+    if (isSessionActiveRef.current) return;
+    setInputMode("always-on");
+    inputModeRef.current = "always-on";
+    clearCapturedSpeech();
+    const ok = await ensureMicAndSession();
+    if (ok) {
+      setPhase("Always listening (2s silence gap)… say “stop” anytime.");
     }
   }
 
@@ -536,37 +688,86 @@ export default function ElevenLabsVoice({
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {!isSessionActive ? (
+        {inputMode === "push-to-talk" ? (
           <button
             type="button"
-            onClick={() => void startStsSession()}
+            onMouseDown={() => void handleSpaceDown()}
+            onMouseUp={handleSpaceUp}
+            onMouseLeave={() => {
+              if (isHoldingSpaceRef.current) handleSpaceUp();
+            }}
+            onTouchStart={(e) => {
+              e.preventDefault();
+              void handleSpaceDown();
+            }}
+            onTouchEnd={(e) => {
+              e.preventDefault();
+              handleSpaceUp();
+            }}
+            className={`rounded-lg px-4 py-2.5 text-xs font-semibold transition ${
+              isHoldingSpace
+                ? "bg-emerald-400 text-slate-950"
+                : "bg-[#F1F054] text-slate-950 hover:bg-[#f7f678]"
+            }`}
+          >
+            {isHoldingSpace
+              ? "🎙 Recording… Lift Space to Send"
+              : "🎙 Hold Space (or Press) to Talk"}
+          </button>
+        ) : !isSessionActive ? (
+          <button
+            type="button"
+            onClick={() => void startAlwaysOnSession()}
             className="rounded-lg bg-[#F1F054] px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-[#f7f678]"
           >
-            🎙 Start Always-On STS
+            🎙 Start Always-On (2s Gap)
           </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={endStsSession}
-              className="rounded-lg bg-rose-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-400"
-            >
-              ■ End STS
-            </button>
+        ) : null}
 
-            {isSpeakingReply && (
-              <button
-                type="button"
-                onClick={() => {
-                  stopAudioPlayback();
-                  setPhase("Stopped. Always listening…");
-                }}
-                className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/25"
-              >
-                Stop Speaking (or say “stop”)
-              </button>
-            )}
-          </>
+        <button
+          type="button"
+          onClick={() => {
+            clearCapturedSpeech();
+            const nextMode: VoiceInputMode =
+              inputMode === "push-to-talk" ? "always-on" : "push-to-talk";
+            setInputMode(nextMode);
+            inputModeRef.current = nextMode;
+            if (nextMode === "always-on" && !isSessionActiveRef.current) {
+              void startAlwaysOnSession();
+            } else {
+              setPhase(
+                nextMode === "push-to-talk"
+                  ? "Hold Space to speak & release to send."
+                  : "Always listening (2s silence gap)… speak anytime.",
+              );
+            }
+          }}
+          className="rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-2 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08]"
+        >
+          Mode: {inputMode === "push-to-talk" ? "Spacebar PTT" : "2s Auto-Gap"}
+        </button>
+
+        {isSessionActive && (
+          <button
+            type="button"
+            onClick={endStsSession}
+            className="rounded-lg bg-rose-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-400"
+          >
+            ■ Stop Mic
+          </button>
+        )}
+
+        {isSpeakingReply && (
+          <button
+            type="button"
+            onClick={() => {
+              stopAudioPlayback();
+              setPhase("Stopped. Ready when you are.");
+            }}
+            className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/25"
+          >
+            Stop Speaking (or say “stop”)
+          </button>
         )}
 
         <button
@@ -587,7 +788,6 @@ export default function ElevenLabsVoice({
         {phase}
       </p>
 
-      {/* Live Closed Captions (Subtitles) */}
       {ccEnabled && (userCaption || coachCaption || isSessionActive) && (
         <div className="rounded-lg border border-white/15 bg-black/75 px-3 py-2 text-xs leading-5">
           {(userCaption || isSessionActive) && (
@@ -599,7 +799,9 @@ export default function ElevenLabsVoice({
                 <span>“{userCaption}”</span>
               ) : (
                 <span className="italic text-slate-500">
-                  Always listening… ask a question or say “stop” anytime
+                  {inputMode === "push-to-talk"
+                    ? "Hold Space to speak; releases on Space up"
+                    : "Listening… pauses 2s after you finish speaking"}
                 </span>
               )}
             </div>
